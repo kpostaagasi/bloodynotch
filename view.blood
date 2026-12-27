@@ -13,7 +13,7 @@ const R_CARD: f32 = 11.0
 const R_TRAY: f32 = 13.0
 const R_KEYCAP: f32 = 5.0
 
-const PAD_X: f32 = 18.0
+const PAD_X: f32 = 16.0
 const PI: f32 = 3.1415927
 const TAU: f32 = 6.2831855
 
@@ -39,12 +39,12 @@ priv fn font(pt: f32, face: u8 = ui.FACE_REGULAR) -> ui.Font { ui.Font { size_pt
 // ---------------------------------------------------------------- geometry
 
 /// Height of the open panel below the notch.
-pub fn open_h(s: State) -> f32 { if s.music.playing { 294.0 } else { 242.0 } }
+pub fn open_h(s: State) -> f32 { if s.music.playing { 296.0 } else { 242.0 } }
 
 /// Height of the notice card below the notch.
 priv fn notice_h(n: Notice) -> f32 {
     let (_, _, label) = notice_text(n)
-    if label.is_empty() { 94.0 } else { 118.0 }
+    if label.is_empty() { 86.0 } else { 118.0 }
 }
 
 /// Size of the black shape hanging from the top edge.
@@ -54,8 +54,8 @@ pub fn shape_size(s: State) -> ui.Size {
         .Idle => ui.Size { w: if has_ears(s) { g.notch_w + 2.0 * EAR } else { g.notch_w }, h: g.notch_h }
         .Shooting | .Swallowing | .Spitting => ui.Size { w: g.notch_w + 2.0 * EAR + 20.0, h: g.notch_h + 14.0 }
         .Open => ui.Size { w: PANEL_W, h: g.notch_h + open_h(s) }
-        .Picking => ui.Size { w: PANEL_W, h: g.notch_h + 196.0 }
-        .PickingApp => ui.Size { w: PANEL_W, h: g.notch_h + 196.0 }
+        .Picking => ui.Size { w: PANEL_W, h: g.notch_h + 198.0 }
+        .PickingApp => ui.Size { w: PANEL_W, h: g.notch_h + 198.0 }
         .Notice => ui.Size { w: 416.0, h: g.notch_h + notice_h(s.notice) }
     }
 }
@@ -97,8 +97,8 @@ priv fn draw_rim(w: f32, h: f32, r: f32, warm_bottom: bool, mut v: ui.View<Msg>)
     v.canvas_static("rim", ui.Size { w, h }) { mut c =>
         let inset: f32 = 0.75
         let rad = if r > inset { r - inset } else { 0.0 }
-        let edge = ui.canvas.StrokeStyle { width: 1.0, ink: ink(0.022), caps: ui.CAP_ROUND }
-        let btm = ui.canvas.StrokeStyle { width: 1.0, ink: if warm_bottom { ember(0.036) } else { ink(0.028) }, caps: ui.CAP_ROUND }
+        let rim_col = ui.Color.with_alpha(ui.Color.mix_srgb(ink(1.0), ember(1.0), 0.16), 0.032)
+        let edge = ui.canvas.StrokeStyle { width: 1.0, ink: rim_col, caps: ui.CAP_ROUND }
         // Left & right verticals (skipping top bezel seam)
         c.line(ui.canvas.Pt.new(inset, 2.0), ui.canvas.Pt.new(inset, h - inset - rad), edge)
         c.line(ui.canvas.Pt.new(w - inset, 2.0), ui.canvas.Pt.new(w - inset, h - inset - rad), edge)
@@ -107,8 +107,17 @@ priv fn draw_rim(w: f32, h: f32, r: f32, warm_bottom: bool, mut v: ui.View<Msg>)
             c.arc(ui.canvas.Pt.new(inset + rad, h - inset - rad), rad, PI * 0.5, PI, edge)
             c.arc(ui.canvas.Pt.new(w - inset - rad, h - inset - rad), rad, 0.0, PI * 0.5, edge)
         }
-        // Bottom edge with faint warm catch-light
-        c.line(ui.canvas.Pt.new(inset + rad, h - inset), ui.canvas.Pt.new(w - inset - rad, h - inset), btm)
+        // Seamless bottom edge
+        c.line(ui.canvas.Pt.new(inset + rad, h - inset), ui.canvas.Pt.new(w - inset - rad, h - inset), edge)
+        // Subtle warm ember reflection centered along the bottom edge of the open panel
+        if warm_bottom && w > 180.0 {
+            let span = (w - 2.0 * rad) * 0.36
+            c.line(
+                ui.canvas.Pt.new(w * 0.5 - span, h - inset),
+                ui.canvas.Pt.new(w * 0.5 + span, h - inset),
+                ui.canvas.StrokeStyle { width: 1.0, ink: ember(0.022), caps: ui.CAP_ROUND },
+            )
+        }
     }
 }
 
@@ -264,7 +273,7 @@ priv fn pill(key: str, icon: str, label: str, tone: u8, move msg: Msg, mut v: ui
         text_trim: ui.TextTrim.Cap
         inherit_hover: true
     })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 27.0 }, gap: 4.5, align: .Center, justify: .Center, pad: ui.Insets.xy(8.5, 0.0), style: box_st }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 27.0 }, gap: 4.5, align: .Center, justify: .Center, pad: ui.Insets.xy(8.25, 0.0), style: box_st }) { mut v =>
         v.on_click(move msg)
         v.icon_styled("i", icon, ui.Size { w: 10.5, h: 10.5 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, ic_st)
         v.text("l", label, lbl_st)
@@ -277,25 +286,42 @@ priv fn draw_planet(s: State, i: u64, cx: f32, cy: f32, a: f32, is_hov: bool, mu
     let lift = v.spring("pl_${i}", if is_hov { 1.0 } else { 0.0 }, motion.SWIFT)
     let side = 25.0 + 12.0 * depth
     let scale = 1.0 + 0.16 * lift
-    let x = cx + ORBIT_X * std.f32.cos(a) - side / 2.0
-    let y = cy + ORBIT_Y * std.f32.sin(a) - side / 2.0 - 3.5 * lift
     let pad = 3.0
     let frame_side = side + pad * 2.0
+    let col_w: f32 = 84.0
+    let x = cx + ORBIT_X * std.f32.cos(a) - col_w / 2.0
+    let y = cy + ORBIT_Y * std.f32.sin(a) - frame_side / 2.0 - 3.5 * lift
 
     let halo = v.style(ui.Style {
-        bg: .Some(if is_hov { amber_surf(0.20) } else { ui.Color.clear() })
+        bg: .Some(if is_hov { amber_surf(0.22) } else { ui.Color.clear() })
         border_w: if is_hov { 1.0 } else { 0.0 }
-        border: .Some(amber_surf(0.65))
+        border: .Some(amber_surf(0.68))
         corners: ui.CornerShape.Squircle
         radius: 10.0
         scale: scale
-        opacity: 0.60 + 0.40 * depth
+        opacity: 0.62 + 0.38 * depth
         hover_opacity: .Some(1.0)
     })
-    v.col("slot${i}", ui.Box { w: .Hug, pad: ui.Insets { left: x - pad, top: y - pad } }) { mut v =>
+    let tag_box = v.style(ui.Style {
+        bg: .Some(surf(0.08))
+        border_w: 0.75
+        border: .Some(amber_surf(0.45))
+        corners: ui.CornerShape.Capsule
+    })
+    let tag_txt = v.style(ui.Style {
+        color: .Some(ember_hot(0.98))
+        font: font(9.5, ui.FACE_SEMIBOLD)
+        text_trim: ui.TextTrim.Cap
+    })
+    v.col("slot${i}", ui.Box { w: .Fixed { pt: col_w }, align: .Center, gap: 4.0, pad: ui.Insets { left: x, top: y } }) { mut v =>
         v.row("planet", ui.Box { w: .Fixed { pt: frame_side }, h: .Fixed { pt: frame_side }, align: .Center, justify: .Center, style: halo }) { mut v =>
             v.on_click(Msg.Call(s.items[i].win.wid))
             v.icon("ic", s.items[i].win.path, ui.Size { w: side, h: side }, ui.IconSpec { kind: ui.IconKind.File, tint: ui.IconTint.Native { alpha: 1.0 } })
+        }
+        if is_hov {
+            v.row("tag", ui.Box { w: .Hug, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: tag_box }) { mut v =>
+                v.text("n", short(s.items[i].win.app, 12), tag_txt)
+            }
         }
     }
 }
@@ -326,7 +352,7 @@ priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
             let a = s.spin * 0.22 + i.to_f32() * TAU / n.to_f32()
             let is_near = std.f32.sin(a) >= 0.0
             if (pass == 0 && !is_near) || (pass == 1 && is_near) {
-                let is_hov = v.hover_within(ui.key("stage").child("shape").child("slot${i}"))
+                let is_hov = v.hover_within(ui.key("stage").child("shape").child("slot${i}").child("planet"))
                 if is_hov { named = .Some(i) }
                 draw_planet(s, i, cx, cy, a, is_hov, mut v)
             }
@@ -359,7 +385,7 @@ priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
     let login_icon = if s.login { "checkmark.circle.fill" } else { "checkmark.circle" }
     let login_label = if s.login { "Starts at login" } else { "Start at login" }
     let login_tone: u8 = if s.login { 1u8 } else { 0u8 }
-    v.row("controls", ui.Box { w: .Fixed { pt: w }, justify: .Center, align: .Center, gap: 5.0, pad: ui.Insets { top: nh + 196.0 } }) { mut v =>
+    v.row("controls", ui.Box { w: .Fixed { pt: w }, justify: .Center, align: .Center, gap: 4.5, pad: ui.Insets { top: nh + 196.0 } }) { mut v =>
         pill("f25", "timer", "Focus 25", 0u8, Msg.Focus { minutes: 25 }, mut v)
         pill("f50", "timer", "Focus 50", 0u8, Msg.Focus { minutes: 50 }, mut v)
         pill("crunch", "arrow.down.circle.fill", "Swallow all", 1u8, Msg.Crunch, mut v)
@@ -750,9 +776,9 @@ priv fn draw_times(s: State, mut v: ui.View<Msg>) {
                 for c in 0..2u64 {
                     let i = r * 2 + c
                     if i < cs.len() {
-                        draw_choice("c${i}", i + 1, cs[i].label, "", false, 208.0, Msg.Pick(i + 1), mut v)
+                        draw_choice("c${i}", i + 1, cs[i].label, "", false, 210.0, Msg.Pick(i + 1), mut v)
                     } else {
-                        draw_choice("c${i}", i + 1, "When an app opens…", "", true, 208.0, Msg.Pick(i + 1), mut v)
+                        draw_choice("c${i}", i + 1, "When an app opens…", "", true, 210.0, Msg.Pick(i + 1), mut v)
                     }
                 }
             }
@@ -769,7 +795,7 @@ priv fn draw_apps(s: State, mut v: ui.View<Msg>) {
             v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
                 for c in 0..3u64 {
                     let i = r * 3 + c
-                    if i < s.apps.len() { draw_choice("a${i}", i + 1, short(s.apps[i].app, 10), s.apps[i].path, false, 136.0, Msg.Pick(i + 1), mut v) }
+                    if i < s.apps.len() { draw_choice("a${i}", i + 1, short(s.apps[i].app, 10), s.apps[i].path, false, 137.33, Msg.Pick(i + 1), mut v) }
                 }
             }
         }

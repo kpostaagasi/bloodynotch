@@ -111,7 +111,7 @@ Choose Quit in the panel so your windows come back, then run `brew uninstall --z
 
 ## How it works
 
-The window you see falling is a live snapshot cut into a 33 × 25 grid. Each point is pulled toward the notch with a gravity ease and a twist. Points near the notch leave first, which is why the window stretches before it goes. A Metal shader plays the 48 frames on a transparent overlay while the real window is put away underneath.
+The window you see falling is a snapshot cut into a 33 × 25 grid. Each point is pulled toward the notch with a gravity ease and a twist. Points near the notch leave first, which is why the window stretches before it goes. A Metal shader plays the 48 frames on a transparent overlay while the real window is put away underneath.
 
 The app is written in [Blood](https://github.com/anomalyco/blood), a young systems language, with an Objective-C bridge for the macOS APIs.
 

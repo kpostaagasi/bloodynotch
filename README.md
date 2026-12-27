@@ -27,6 +27,12 @@ Written in [Blood](https://github.com/anomalyco/blood) with a small Objective-C 
 | **Every display** | The notch follows the pointer to whichever screen you are working on. On a screen without a notch it becomes a slim pill at the top centre. |
 | **First run** | Three short welcome cards explain the shortcut and check the two permissions. |
 
+## Screens
+
+| In orbit | Picker | Settings |
+|---|---|---|
+| ![Two windows circling the black hole](docs/orbit.png) | ![Choosing when a window comes back](docs/picker.png) | ![Settings: general, shortcuts, ignored](docs/settings.png) |
+
 ## Install
 
 Requires macOS 15 or later on Apple silicon.

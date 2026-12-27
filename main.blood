@@ -1,5 +1,5 @@
 /// The app: one state, one update function, one loop.
-namespace kara
+namespace bloodynotch
 
 @derive(Copy, Eq, std.Show)
 pub enum Phase {
@@ -17,7 +17,25 @@ pub enum Phase {
 }
 
 @derive(Copy, Eq)
-pub enum Notice { Access, Screen, FullScreen, NoWindow, Refused, KeyTaken }
+pub enum Notice { Access, Screen, FullScreen, NoWindow, Refused, KeyTaken, LoginFailed }
+
+/// What the Mac's music players say they are playing.
+@derive(std.Json)
+pub struct Music {
+    pub playing: bool = false
+    pub title: str = ""
+    pub artist: str = ""
+    pub app: str = ""
+}
+
+/// The battery, as the Mac last reported it.
+@derive(std.Json)
+pub struct Power {
+    pub present: bool = false
+    pub pct: i64 = 0
+    pub charging: bool = false
+    pub plugged: bool = false
+}
 
 pub struct State {
     pub geo: Geometry = Geometry {}
@@ -25,6 +43,11 @@ pub struct State {
     pub items: Vec<Item> = []
     /// The window being swallowed, scheduled or returned.
     pub cur: Item = Item { win: Win {} }
+    /// The rest of the batch being swallowed, after `cur`.
+    pub pending: Vec<Item> = []
+    pub batch_seq: u64 = 1
+    /// Minutes of the focus session being started; 0 means ask.
+    pub asks: i64 = 0
     /// Windows on their way out, first first.
     pub queue: Vec<u64> = []
     pub apps: Vec<App> = []
@@ -32,24 +55,42 @@ pub struct State {
     pub now: Now = Now {}
     /// Seconds of animation time.
     pub spin: f32 = 0.0
+    /// Steps of the music pulse in the idle ear.
+    pub beat: u64 = 0
     /// When an unanswered picker or a notice closes, in Unix seconds.
     pub closes: i64 = 0
     /// The snapshot permission is asked for once per run.
     pub asked_screen: bool = false
     pub fd: i32 = -1
     pub file: str = ""
+    pub music: Music = Music {}
+    pub power: Power = Power {}
+    pub power_seen: bool = false
+    /// A short message in the ear, such as the charge after plugging in.
+    pub flash_until: i64 = 0
+    pub flash_icon: str = ""
+    pub flash_text: str = ""
+    pub login: bool = false
 }
 
-@derive(Eq)
+@derive(Copy, Eq)
 pub enum Msg {
     /// The bridge has events waiting.
     Wake
     Tick
     Frame
+    Beat
     Pick { n: u64 }
     Cancel
     /// Bring this window back now.
     Call { wid: u64 }
+    /// Swallow every window.
+    Crunch
+    /// Swallow every window and bring them back in this many minutes.
+    Focus { minutes: u64 }
+    /// 0 play/pause, 1 next, 2 previous.
+    Media { cmd: u64 }
+    Login
     Grant
     Quit
 }
@@ -58,6 +99,19 @@ pub enum Msg {
 const QUIET: f32 = 2.0
 
 pub fn index_of(items: Vec<Item>, wid: u64) -> Option<u64> { items.find_index { it => it.win.wid == wid } }
+
+/// Seconds left in the running focus session, 0 when none.
+pub fn focus_left(s: State) -> i64 {
+    let top: i64 = 0
+    for it in s.items { if it.focus && it.at > top { top = it.at } }
+    if top <= s.now.secs { return 0 }
+    top - s.now.secs
+}
+
+/// Whether the notch shows ears beside it.
+pub fn has_ears(s: State) -> bool {
+    !s.items.is_empty() || s.music.playing || s.now.secs < s.flash_until
+}
 
 // ---------------------------------------------------------------- disk
 
@@ -97,21 +151,56 @@ priv fn tell(mut s: State, n: Notice) needs { Mac } {
     enter(mut s, .Notice)
 }
 
-priv fn swallow(mut s: State) needs { Mac } {
+priv fn flash(mut s: State, icon: str, text: str) needs { Mac } {
+    s.flash_icon = icon.clone()
+    s.flash_text = text.clone()
+    s.flash_until = s.now.secs + 5
+    if s.phase is .Idle { enter(mut s, .Idle) }
+}
+
+/// Swallows the front window (`all` false) or every window on screen.
+priv fn begin(mut s: State, all: bool, focus_min: i64) needs { Mac, std.sys.Fs } {
     if !(s.phase is .Idle | .Open | .Notice) { return }
-    let win: Win = std.json.decode(focused_window()) ?? Win { error: "none" }
-    if win.error == "permission" { tell(mut s, .Access); return }
-    if win.error == "fullscreen" { tell(mut s, .FullScreen); return }
-    if !win.error.is_empty() { tell(mut s, .NoWindow); return }
-    if Mac.permissions() & 2 == 0 && !s.asked_screen {
-        s.asked_screen = true
-        tell(mut s, .Screen)
+    if !all {
+        let win: Win = std.json.decode(focused_window()) ?? Win { error: "none" }
+        if win.error == "permission" { tell(mut s, .Access); return }
+        if win.error == "fullscreen" { tell(mut s, .FullScreen); return }
+        if !win.error.is_empty() { tell(mut s, .NoWindow); return }
+        if Mac.permissions() & 2 == 0 && !s.asked_screen {
+            s.asked_screen = true
+            tell(mut s, .Screen)
+            return
+        }
+        s.asks = 0
+        s.pending = []
+        s.cur = Item { win: move win }
+        enter(mut s, .Shooting)
+        Mac.snapshot(s.cur.win.wid, s.cur.win.path, s.cur.win.w.to_f32(), s.cur.win.h.to_f32())
         return
     }
-    s.cur = Item { win: move win }
+    let wins: Vec<Win> = std.json.decode(all_windows()) ?? []
+    if wins.is_empty() { tell(mut s, .NoWindow); return }
+    let id = s.batch_seq
+    s.batch_seq += 1
+    s.asks = focus_min
+    let focus = focus_min > 0
+    s.cur = Item { win: wins[0].clone(), batch: id, focus }
+    s.pending = []
+    for i in 1..wins.len() { s.pending.push(Item { win: wins[i].clone(), batch: id, focus }) }
+    // Without a picture of the front window, or with so many that the animation would only
+    // delay them, everything goes in at once.
+    if Mac.permissions() & 2 == 0 || s.pending.len() >= 8 {
+        s.phase = .Swallowing
+        put_away(mut s)
+        played(mut s)
+        return
+    }
     enter(mut s, .Shooting)
     Mac.snapshot(s.cur.win.wid, s.cur.win.path, s.cur.win.w.to_f32(), s.cur.win.h.to_f32())
 }
+
+/// Swallows every window, asking when they should come back.
+pub fn begin_all(mut s: State, minutes: i64) needs { Mac, std.sys.Fs } { begin(mut s, true, minutes) }
 
 /// Starts the next return, or rests.
 priv fn next_return(mut s: State) needs { Mac } {
@@ -147,6 +236,23 @@ priv fn play(s: State, backwards: bool) -> bool needs { Mac } {
 /// The window has left the hole: put the real one in place of the picture.
 priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     let w = s.cur.win.clone()
+    let batch = s.cur.batch
+    // The rest of the batch goes back too, back to front, so the front one stays in front.
+    if batch != 0 {
+        let rest: Vec<u64> = []
+        for it in s.items.clone() { if it.batch == batch && it.win.wid != w.wid { rest.push(it.win.wid) } }
+        let j: u64 = rest.len()
+        while j > 0 {
+            j -= 1
+            let oid = rest[j]
+            if index_of(s.items, oid) is .Some(i) {
+                let o = s.items[i].win.clone()
+                let _ = Mac.bring_back(o.wid, o.x.to_f32(), o.y.to_f32(), o.w.to_f32(), o.h.to_f32())
+                Mac.forget_snapshot(o.wid)
+                s.items.retain { x => x.win.wid != o.wid }
+            }
+        }
+    }
     if Mac.bring_back(w.wid, w.x.to_f32(), w.y.to_f32(), w.w.to_f32(), w.h.to_f32()) == 0 { Mac.reopen(w.path, w.link) }
     Mac.uncover()
     Mac.forget_snapshot(w.wid)
@@ -155,12 +261,26 @@ priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     next_return(mut s)
 }
 
+/// Sets `at` (or the app to wait for) on the current window and the rest of its batch.
+priv fn set_return(mut s: State, wid: u64, batch: u64, at: i64, bundle: str, app: str) {
+    for k in 0..s.items.len() {
+        let it = s.items[k]
+        if it.win.wid == wid || (batch != 0 && it.batch == batch) {
+            s.items[k].at = at
+            s.items[k].wait_bundle = bundle.clone()
+            s.items[k].wait_app = app.clone()
+        }
+    }
+}
+
 priv fn pick(mut s: State, n: u64) needs { Mac, std.sys.Fs } {
-    let .Some(i) = index_of(s.items, s.cur.win.wid) else { enter(mut s, .Idle); return }
+    let wid = s.cur.win.wid
+    let .Some(i) = index_of(s.items, wid) else { enter(mut s, .Idle); return }
+    let batch = s.items[i].batch
     if s.phase is .Picking {
         let cs = choices(s.now)
         if n >= 1 && n <= cs.len() {
-            s.items[i].at = cs[n - 1].at
+            set_return(mut s, wid, batch, cs[n - 1].at, "", "")
         } else if n == cs.len() + 1 {
             s.apps = std.json.decode(recent_apps()) ?? []
             s.closes = s.now.secs + 30
@@ -171,8 +291,9 @@ priv fn pick(mut s: State, n: u64) needs { Mac, std.sys.Fs } {
         }
     } else if s.phase is .PickingApp {
         if n < 1 || n > s.apps.len() { return }
-        s.items[i].wait_bundle = s.apps[n - 1].bundle.clone()
-        s.items[i].wait_app = s.apps[n - 1].app.clone()
+        let bundle = s.apps[n - 1].bundle.clone()
+        let app = s.apps[n - 1].app.clone()
+        set_return(mut s, wid, batch, 0, bundle, app)
     } else {
         return
     }
@@ -191,7 +312,8 @@ priv fn drop_returned(mut s: State) needs { Mac, std.sys.Fs } {
 }
 
 priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
-    if e == "key" { swallow(mut s) }
+    if e == "key" { begin(mut s, false, 0) }
+    else if e == "all" { begin_all(mut s, 0) }
     else if e == "nokey" { tell(mut s, .KeyTaken) }
     else if e == "esc" { cancel(mut s) }
     else if e.starts_with("digit:") { pick(mut s, std.num.parse_u64(e[6..]) ?? 0) }
@@ -221,12 +343,35 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
             drop_returned(mut s)
         }
     }
+    else if e.starts_with("music:") {
+        let m: Music = std.json.decode(e[6..]) ?? Music {}
+        s.music = m
+        if s.phase is .Idle { enter(mut s, .Idle) }
+    }
+    else if e.starts_with("power:") {
+        let p: Power = std.json.decode(e[6..]) ?? Power {}
+        let was = s.power
+        let seen = s.power_seen
+        s.power = p.clone()
+        s.power_seen = true
+        if seen {
+            if p.plugged && !was.plugged {
+                flash(mut s, "bolt.fill", "${p.pct}%")
+            } else if p.present && !p.plugged && p.pct > 0 && p.pct <= 20 && was.pct > 20 {
+                flash(mut s, "battery.25", "${p.pct}%")
+            }
+        }
+    }
 }
 
 priv fn put_away(mut s: State) needs { Mac, std.sys.Fs } {
-    if Mac.put_away(s.cur.win.wid) == 0 { return }
     // Saved before anything else can go wrong, so the window is never forgotten.
-    s.items.push(s.cur.clone())
+    if Mac.put_away(s.cur.win.wid) == 1 { s.items.push(s.cur.clone()) }
+    let rest = s.pending.clone()
+    for it in rest {
+        if Mac.put_away(it.win.wid) == 1 { s.items.push(it.clone()) }
+    }
+    s.pending = []
     save(s)
 }
 
@@ -234,11 +379,34 @@ priv fn played(mut s: State) needs { Mac, std.sys.Fs } {
     if s.phase is .Spitting { deliver(mut s); return }
     if !(s.phase is .Swallowing) { return }
     let wid = s.cur.win.wid
-    if index_of(s.items, wid) is .None || Mac.window_state(wid) != 1 {
+    let batch = s.cur.batch
+    let in_hole = index_of(s.items, wid) is .Some
+    if !in_hole || (batch == 0 && Mac.window_state(wid) != 1) {
         s.items.retain { it => it.win.wid != wid }
-        save(s)
         Mac.forget_snapshot(wid)
-        tell(mut s, .Refused)
+        if batch == 0 {
+            save(s)
+            tell(mut s, .Refused)
+            return
+        }
+        // Only the pictured window refused; the rest of the batch may still be in.
+        let mine: Vec<u64> = []
+        for i in 0..s.items.len() { if s.items[i].batch == batch { mine.push(i) } }
+        if mine.is_empty() {
+            save(s)
+            tell(mut s, .Refused)
+            return
+        }
+        s.cur = s.items[mine[0]].clone()
+    }
+    if batch != 0 && s.asks > 0 {
+        // Focus: everything comes back when the timer rings.
+        let at = s.now.secs + s.asks * 60
+        s.asks = 0
+        let cur = s.cur.clone()
+        set_return(mut s, cur.win.wid, batch, at, "", "")
+        save(s)
+        enter(mut s, .Idle)
         return
     }
     s.closes = s.now.secs + 30
@@ -268,13 +436,31 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, 
             if s.phase is .Picking | .PickingApp | .Notice && s.now.secs >= s.closes { enter(mut s, .Idle) }
             // A returning window takes the keyboard, so it waits for a pause in typing.
             if s.phase is .Idle | .Open && !s.queue.is_empty() && Mac.idle_seconds() > QUIET { next_return(mut s) }
+            if s.phase is .Idle && s.flash_until > 0 && s.now.secs >= s.flash_until {
+                s.flash_until = 0
+                enter(mut s, .Idle)
+            }
         }
         .Frame => s.spin += 0.0167
+        .Beat => s.beat += 1
         .Pick { n } => pick(mut s, n)
         .Cancel => cancel(mut s)
         .Call { wid } => {
+            // Calling one window of a batch back by hand leaves the rest where they are.
+            if index_of(s.items, wid) is .Some(i) { s.items[i].batch = 0 }
             wants_back(mut s, wid)
             if s.phase is .Open { next_return(mut s) }
+        }
+        .Crunch => begin_all(mut s, 0),
+        .Focus { minutes } => begin_all(mut s, minutes.to_i64()),
+        .Media { cmd } => Mac.media(cmd),
+        .Login => {
+            let on = if s.login { 0u64 } else { 1u64 }
+            if Mac.login_at_start(on) == 1 {
+                s.login = on == 1
+            } else {
+                tell(mut s, .LoginFailed)
+            }
         }
         .Grant => {
             Mac.ask_permission(if s.notice is .Access { 1 } else { 2 })
@@ -301,7 +487,8 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     sh.on_quit(.Quit)
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
     if s.phase is .Open | .Shooting | .Swallowing | .Spitting { sh.every("frame", std.time.millis(16), .Frame) }
-    if !(s.phase is .Idle) || !s.items.is_empty() { sh.every("tick", std.time.millis(1000), .Tick) }
+    if s.music.playing && s.phase is .Idle { sh.every("beat", std.time.millis(130), .Beat) }
+    if !(s.phase is .Idle) || !s.items.is_empty() || s.now.secs < s.flash_until { sh.every("tick", std.time.millis(1000), .Tick) }
 }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
@@ -313,6 +500,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
         s.items = load(s.file)
         for it in s.items { let _ = Mac.find_window(it.win.wid, it.win.pid) }
         read_now(mut s)
+        s.login = Mac.login_wanted() == 1
         let r = ui.app.Runner.open<u8, Msg>()
         defer r.close()
         let first = true

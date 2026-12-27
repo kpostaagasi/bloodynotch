@@ -1,21 +1,24 @@
 /// What the notch looks like in each phase.
-namespace kara
+namespace bloodynotch
 
 const PANEL_W: f32 = 460.0
-/// Width of each ear beside the notch while something is inside.
-const EAR: f32 = 34.0
+/// Width of each ear beside the notch.
+const EAR: f32 = 42.0
 
 priv fn ink(a: f32) -> ui.Color { ui.Color.srgb(255u8, 246u8, 236u8, a) }
 priv fn ember(a: f32) -> ui.Color { ui.Color.srgb(255u8, 158u8, 74u8, a) }
 priv fn black() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
 
+/// Height of the open panel below the notch.
+pub fn open_h(s: State) -> f32 { if s.music.playing { 286.0 } else { 252.0 } }
+
 /// Size of the black shape hanging from the top edge.
 pub fn shape_size(s: State) -> ui.Size {
     let g = s.geo
     match s.phase {
-        .Idle => ui.Size { w: if s.items.is_empty() { g.notch_w } else { g.notch_w + 2.0 * EAR }, h: g.notch_h }
+        .Idle => ui.Size { w: if has_ears(s) { g.notch_w + 2.0 * EAR } else { g.notch_w }, h: g.notch_h }
         .Shooting | .Swallowing | .Spitting => ui.Size { w: g.notch_w + 2.0 * EAR + 16.0, h: g.notch_h + 12.0 }
-        .Open => ui.Size { w: PANEL_W, h: g.notch_h + 226.0 }
+        .Open => ui.Size { w: PANEL_W, h: g.notch_h + open_h(s) }
         .Picking => ui.Size { w: PANEL_W, h: g.notch_h + 186.0 }
         .PickingApp => ui.Size { w: PANEL_W, h: g.notch_h + 186.0 }
         .Notice => ui.Size { w: 400.0, h: g.notch_h + 104.0 }
@@ -23,7 +26,7 @@ pub fn shape_size(s: State) -> ui.Size {
 }
 
 /// Size of the transparent window every shape fits in.
-pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 20.0, h: g.notch_h + 240.0 } }
+pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 20.0, h: g.notch_h + 300.0 } }
 
 priv fn font(pt: f32, face: u8 = 0u8) -> ui.Font { ui.Font { size_pt: pt, face } }
 
@@ -51,18 +54,41 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-/// At rest: a small lit hole on the left, how many windows it holds on the right.
+/// At rest: on the left the hole (or the music's pulse), on the right what is due.
 priv fn draw_ears(s: State, w: f32, mut v: ui.View<Msg>) {
-    if s.items.is_empty() { return }
+    if !has_ears(s) { return }
     let mid = s.geo.notch_h / 2.0
-    v.canvas("ears", ui.Size { w, h: s.geo.notch_h }) { mut c, _ =>
-        let at = ui.canvas.Pt.new(EAR / 2.0 + 3.0, mid)
-        c.arc(at, 5.5, 0.0, 6.283, ui.canvas.StrokeStyle { width: 1.6, ink: ember(0.95) })
-        c.line(ui.canvas.Pt.new(at.x - 10.0, mid + 1.5), ui.canvas.Pt.new(at.x + 10.0, mid - 1.5), ui.canvas.StrokeStyle { width: 1.4, ink: ink(0.9), caps: ui.CAP_ROUND })
+    if !s.items.is_empty() {
+        v.canvas("ears", ui.Size { w, h: s.geo.notch_h }) { mut c, _ =>
+            let at = ui.canvas.Pt.new(EAR / 2.0 + 2.0, mid)
+            c.arc(at, 5.5, 0.0, 6.283, ui.canvas.StrokeStyle { width: 1.6, ink: ember(0.95) })
+            c.line(ui.canvas.Pt.new(at.x - 10.0, mid + 1.5), ui.canvas.Pt.new(at.x + 10.0, mid - 1.5), ui.canvas.StrokeStyle { width: 1.4, ink: ink(0.9), caps: ui.CAP_ROUND })
+        }
+    } else if s.music.playing {
+        v.canvas("bars", ui.Size { w, h: s.geo.notch_h }) { mut c, _ =>
+            for i in 0..4u64 {
+                let phase = s.beat.to_f32() * 0.9 + i.to_f32() * 1.7
+                let level = 0.3 + 0.7 * std.f32.abs(std.f32.sin(phase))
+                let hgt = 4.0 + 9.0 * level
+                let x = EAR / 2.0 + 2.0 - 7.5 + i.to_f32() * 5.0
+                c.line(ui.canvas.Pt.new(x, mid - hgt / 2.0), ui.canvas.Pt.new(x, mid + hgt / 2.0), ui.canvas.StrokeStyle { width: 2.0, ink: ember(0.5 + 0.5 * level), caps: ui.CAP_ROUND })
+            }
+        }
     }
-    let count = v.style(ui.Style { color: .Some(ink(0.85)), font: font(12.0, ui.FACE_SEMIBOLD) })
-    v.row("count", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.geo.notch_h }, justify: .End, align: .Center, pad: ui.Insets { right: EAR / 2.0 } }) { mut v =>
-        v.text("n", "${s.items.len()}", count)
+    let count = v.style(ui.Style { color: .Some(ink(0.85)), font: font(11.5, ui.FACE_SEMIBOLD) })
+    let left = focus_left(s)
+    let flashing = s.now.secs < s.flash_until
+    v.row("count", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.geo.notch_h }, justify: .End, align: .Center, gap: 3.0, pad: ui.Insets { right: 8.0 } }) { mut v =>
+        if left > 0 {
+            v.text("n", mmss(left), count)
+        } else if flashing {
+            v.icon("fi", s.flash_icon, ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, tint: ui.IconTint.Color { color: ember(0.98) } })
+            v.text("ft", s.flash_text, count)
+        } else if !s.items.is_empty() {
+            v.text("n", "${s.items.len()}", count)
+        } else {
+            v.icon("note", "music.note", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, tint: ui.IconTint.Color { color: ember(0.9) } })
+        }
     }
 }
 
@@ -81,6 +107,17 @@ priv fn draw_glow(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
 
 const ORBIT_X: f32 = 168.0
 const ORBIT_Y: f32 = 50.0
+
+priv fn chip(key: str, label: str, width: f32, move msg: Msg, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(ink(0.08)), hover_bg: .Some(ink(0.18)), pressed_bg: .Some(ember(0.4)),
+        radius: 8.0, squircle: true, color: .Some(ink(0.9)), font: font(11.5),
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("l", label, st)
+    }
+}
 
 /// The open hole: a tilted disc of light, with the windows circling as planets.
 priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
@@ -109,23 +146,40 @@ priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
     }
     let title = v.style(ui.Style { color: .Some(ink(0.95)), font: font(13.0, ui.FACE_SEMIBOLD) })
     let quiet = v.style(ui.Style { color: .Some(ink(0.55)), font: font(12.0) })
-    let link = v.style(ui.Style { color: .Some(ink(0.4)), hover_color: .Some(ink(0.9)), font: font(11.0) })
-    v.col("caption", ui.Box { w: .Fixed { pt: w }, align: .Center, gap: 3.0, pad: ui.Insets { top: s.geo.notch_h + 172.0 } }) { mut v =>
+    v.col("caption", ui.Box { w: .Fixed { pt: w }, align: .Center, gap: 3.0, pad: ui.Insets { top: s.geo.notch_h + 170.0 } }) { mut v =>
         if named is .Some(i) {
             let it = s.items[i]
             v.text("t", short(if it.win.title.is_empty() { it.win.app.clone() } else { it.win.title.clone() }, 48), title)
-            v.text("w", "${it.when(s.now)} dönecek · tıkla, şimdi gelsin", quiet)
+            v.text("w", "${it.when(s.now)} · click to bring it back now", quiet)
         } else if n == 0 {
-            v.text("t", "BloodyNotch boş", title)
-            v.text("w", "Bir pencereyi yutmak için ⌃⌥K", quiet)
+            v.text("t", "Nothing in the hole", title)
+            v.text("w", "Press ⌃⌥K to swallow a window, ⇧⌃⌥K for all of them", quiet)
         } else {
-            v.text("t", "$n pencere yörüngede", title)
-            v.text("w", "Yenisini yutmak için ⌃⌥K", quiet)
+            v.text("t", if n == 1 { "1 window in orbit" } else { "${n} windows in orbit" }, title)
+            v.text("w", "Press ⌃⌥K for another", quiet)
         }
     }
-    v.row("foot", ui.Box { w: .Fixed { pt: w }, justify: .End, pad: ui.Insets { top: s.geo.notch_h + 4.0, right: 16.0 } }) { mut v =>
-        v.text("quit", "Çıkış", link)
-        v.on_click(Msg.Quit)
+    // Focus sessions, swallow-all, start at login, quit.
+    v.row("controls", ui.Box { w: .Fixed { pt: w }, justify: .Center, gap: 6.0, pad: ui.Insets { top: s.geo.notch_h + 214.0 } }) { mut v =>
+        chip("f25", "Focus 25", 68.0, Msg.Focus { minutes: 25 }, mut v)
+        chip("f50", "Focus 50", 68.0, Msg.Focus { minutes: 50 }, mut v)
+        chip("crunch", "Swallow all", 84.0, Msg.Crunch, mut v)
+        chip("login", if s.login { "Starts at login" } else { "Start at login" }, 102.0, Msg.Login, mut v)
+        chip("quit", "Quit", 44.0, Msg.Quit, mut v)
+    }
+    if s.music.playing {
+        let track = v.style(ui.Style { color: .Some(ink(0.92)), font: font(12.0, ui.FACE_SEMIBOLD) })
+        let ctl = ui.IconSpec { kind: ui.IconKind.Symbol, tint: ui.IconTint.Color { color: ink(0.78) } }
+        let line = if s.music.artist.is_empty() { s.music.title.clone() } else { "${s.music.title} — ${s.music.artist}" }
+        v.row("music", ui.Box { w: .Fixed { pt: w }, justify: .Center, align: .Center, gap: 12.0, pad: ui.Insets { top: s.geo.notch_h + 248.0 } }) { mut v =>
+            v.icon("prev", "backward.fill", ui.Size { w: 12.0, h: 12.0 }, ctl)
+            v.on_click(Msg.Media { cmd: 2 })
+            v.icon("play", "playpause.fill", ui.Size { w: 15.0, h: 15.0 }, ctl)
+            v.on_click(Msg.Media { cmd: 0 })
+            v.icon("next", "forward.fill", ui.Size { w: 12.0, h: 12.0 }, ctl)
+            v.on_click(Msg.Media { cmd: 1 })
+            v.text("t", short(line, 40), track)
+        }
     }
 }
 
@@ -178,13 +232,21 @@ priv fn paint_hole(mut c: ui.canvas.Ctx, cx: f32, cy: f32) {
     }
 }
 
+/// How many windows the current batch holds.
+pub fn batch_len(s: State) -> u64 {
+    if s.cur.batch == 0 { return 1 }
+    let n: u64 = 0
+    for it in s.items { if it.batch == s.cur.batch { n += 1 } }
+    if n == 0 { 1 } else { n }
+}
+
 priv fn draw_head(s: State, question: str, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { color: .Some(ink(0.95)), font: font(13.0, ui.FACE_SEMIBOLD) })
     let link = v.style(ui.Style { color: .Some(ink(0.5)), hover_color: .Some(ink(0.95)), font: font(12.0) })
     v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         v.icon("app", s.cur.win.path, ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec { kind: ui.IconKind.File, tint: ui.IconTint.Native { alpha: 1.0 } })
         v.text_box("q", question, .Fill, .Hug, title)
-        v.text("esc", "Geri ver  esc", link)
+        v.text("esc", "Give back  esc", link)
         v.on_click(Msg.Cancel)
     }
 }
@@ -203,8 +265,10 @@ priv fn draw_choice(key: str, digit: u64, label: str, icon: str, w: f32, move ms
 }
 
 priv fn draw_times(s: State, mut v: ui.View<Msg>) {
+    let n = batch_len(s)
+    let question = if n > 1 { "${n} windows — bring them back when?" } else { "When should ${short(s.cur.win.app, 22)} come back?" }
     v.col("times", ui.Box { gap: 8.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 10.0 } }) { mut v =>
-        draw_head(s, "${short(s.cur.win.app, 22)} ne zaman dönsün?", mut v)
+        draw_head(s, question, mut v)
         let cs = choices(s.now)
         for r in 0..3u64 {
             v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
@@ -213,7 +277,7 @@ priv fn draw_times(s: State, mut v: ui.View<Msg>) {
                     if i < cs.len() {
                         draw_choice("c${i}", i + 1, cs[i].label, "", 206.0, Msg.Pick(i + 1), mut v)
                     } else {
-                        draw_choice("c${i}", i + 1, "Bir uygulama açılınca…", "", 206.0, Msg.Pick(i + 1), mut v)
+                        draw_choice("c${i}", i + 1, "When an app opens…", "", 206.0, Msg.Pick(i + 1), mut v)
                     }
                 }
             }
@@ -223,7 +287,7 @@ priv fn draw_times(s: State, mut v: ui.View<Msg>) {
 
 priv fn draw_apps(s: State, mut v: ui.View<Msg>) {
     v.col("apps", ui.Box { gap: 8.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 10.0 } }) { mut v =>
-        draw_head(s, "Hangi uygulama açılınca dönsün?", mut v)
+        draw_head(s, "Bring it back when this app opens:", mut v)
         for r in 0..3u64 {
             v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
                 for c in 0..3u64 {
@@ -253,11 +317,12 @@ priv fn draw_notice(s: State, mut v: ui.View<Msg>) {
 /// Heading, explanation and button for a notice.
 pub fn notice_text(n: Notice) -> (str, str, str) {
     match n {
-        .Access => ("Pencereleri tutabilmem için izin gerek", "Sistem Ayarları › Erişilebilirlik içinde BloodyNotch'i aç.", "Ayarları aç")
-        .Screen => ("Pencerenin görüntüsü için izin gerek", "Ekran Kaydı izni olmadan düz bir kart yutulur.", "Ayarları aç")
-        .FullScreen => ("Tam ekran pencere yutulamaz", "Önce tam ekrandan çık, sonra ⌃⌥K.", "")
-        .NoWindow => ("Yutacak pencere yok", "Bir pencereyi öne getir, sonra ⌃⌥K.", "")
-        .Refused => ("Bu pencere yutulmaya direndi", "Uygulaması küçültülmesine izin vermiyor.", "")
-        .KeyTaken => ("⌃⌥K başka bir uygulamada", "O kısayolu boşalt, sonra BloodyNotch'i yeniden aç.", "")
+        .Access => ("Accessibility is needed to hold windows", "System Settings › Privacy & Security › Accessibility: switch BloodyNotch on.", "Open Settings")
+        .Screen => ("Screen Recording is needed for the picture", "Without it the hole swallows a plain card instead of the window.", "Open Settings")
+        .FullScreen => ("Full-screen windows can't be swallowed", "Leave full screen first, then press ⌃⌥K.", "")
+        .NoWindow => ("Nothing to swallow", "Bring a window to the front, then press ⌃⌥K.", "")
+        .Refused => ("This window refused to go in", "Its app does not allow being minimized.", "")
+        .KeyTaken => ("⌃⌥K is taken by another app", "Free the shortcut, then reopen BloodyNotch.", "")
+        .LoginFailed => ("Couldn't add BloodyNotch to login items", "Keep the app in Applications and try again.", "")
     }
 }

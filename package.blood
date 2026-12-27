@@ -1,8 +1,8 @@
 /// BloodyNotch: the notch swallows a window and gives it back at the right moment.
 Package {
-    name: "kara"
-    version: "0.1.0"
-    entry: "kara.main"
+    name: "bloodynotch"
+    version: "0.2.0"
+    entry: "bloodynotch.main"
     caps: [.Clock, .Env, .Fs, .Stdio]
     deps: [
         Dep { name: "motion", source: .Blood },
@@ -10,11 +10,11 @@ Package {
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
     ]
     ffi: Ffi {
-        symbols: ["kd_*"]
+        symbols: ["nt_*"]
         macos: Link {
             c_sources: ["native/bridge.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreServices", "Metal", "QuartzCore", "ScreenCaptureKit"]
+            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreServices", "IOKit", "Metal", "QuartzCore", "ScreenCaptureKit", "ServiceManagement"]
         }
     }
 }

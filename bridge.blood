@@ -1,5 +1,5 @@
 /// The macOS side, implemented in `native/bridge.m`.
-namespace kara
+namespace bloodynotch
 
 /// What the app asks of the Mac. Tests answer it from memory.
 pub service Mac {
@@ -14,6 +14,7 @@ pub service Mac {
     fn permissions() -> u64
     fn ask_permission(which: u64)
     fn focused_window(mut out: [u8]) -> u64
+    fn all_windows(mut out: [u8]) -> u64
     fn find_window(wid: u64, pid: u64) -> u64
     fn window_state(wid: u64) -> u64
     fn put_away(wid: u64) -> u64
@@ -24,31 +25,40 @@ pub service Mac {
     fn forget_snapshot(wid: u64)
     fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64
     fn uncover()
+    fn media(cmd: u64)
+    fn chime()
+    fn login_at_start(on: u64) -> u64
+    fn login_wanted() -> u64
 }
 
 /// The C functions behind `Mac.Live`.
 pub extern service Bridge {
-    fn start() -> i32 = "kd_start"
-    fn next_event(mut out: [u8]) -> u64 = "kd_next_event"
-    fn geometry(mut out: [f32]) = "kd_geometry"
-    fn place_panel() = "kd_place_panel"
-    fn panel_clicks(on: u64) = "kd_panel_clicks"
-    fn hot_area(x: f32, y: f32, w: f32, h: f32) = "kd_hot_area"
-    fn picker_keys(on: u64) = "kd_picker_keys"
-    fn idle_seconds() -> f32 = "kd_idle_seconds"
-    fn permissions() -> u64 = "kd_permissions"
-    fn ask_permission(which: u64) = "kd_ask_permission"
-    fn focused_window(mut out: [u8]) -> u64 = "kd_focused_window"
-    fn find_window(wid: u64, pid: u64) -> u64 = "kd_find_window"
-    fn window_state(wid: u64) -> u64 = "kd_window_state"
-    fn put_away(wid: u64) -> u64 = "kd_put_away"
-    fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64 = "kd_bring_back"
-    fn reopen(path: [u8], link: [u8]) = "kd_reopen"
-    fn recent_apps(mut out: [u8]) -> u64 = "kd_recent_apps"
-    fn snapshot(wid: u64, path: [u8], w: f32, h: f32) = "kd_snapshot"
-    fn forget_snapshot(wid: u64) = "kd_forget_snapshot"
-    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 = "kd_play"
-    fn uncover() = "kd_uncover"
+    fn start() -> i32 = "nt_start"
+    fn next_event(mut out: [u8]) -> u64 = "nt_next_event"
+    fn geometry(mut out: [f32]) = "nt_geometry"
+    fn place_panel() = "nt_place_panel"
+    fn panel_clicks(on: u64) = "nt_panel_clicks"
+    fn hot_area(x: f32, y: f32, w: f32, h: f32) = "nt_hot_area"
+    fn picker_keys(on: u64) = "nt_picker_keys"
+    fn idle_seconds() -> f32 = "nt_idle_seconds"
+    fn permissions() -> u64 = "nt_permissions"
+    fn ask_permission(which: u64) = "nt_ask_permission"
+    fn focused_window(mut out: [u8]) -> u64 = "nt_focused_window"
+    fn all_windows(mut out: [u8]) -> u64 = "nt_all_windows"
+    fn find_window(wid: u64, pid: u64) -> u64 = "nt_find_window"
+    fn window_state(wid: u64) -> u64 = "nt_window_state"
+    fn put_away(wid: u64) -> u64 = "nt_put_away"
+    fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64 = "nt_bring_back"
+    fn reopen(path: [u8], link: [u8]) = "nt_reopen"
+    fn recent_apps(mut out: [u8]) -> u64 = "nt_recent_apps"
+    fn snapshot(wid: u64, path: [u8], w: f32, h: f32) = "nt_snapshot"
+    fn forget_snapshot(wid: u64) = "nt_forget_snapshot"
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 = "nt_play"
+    fn uncover() = "nt_uncover"
+    fn media(cmd: u64) = "nt_media"
+    fn chime() = "nt_chime"
+    fn login_at_start(on: u64) -> u64 = "nt_login_at_start"
+    fn login_wanted() -> u64 = "nt_login_wanted"
 }
 
 pub layer Mac.Live: Mac needs { Bridge } {
@@ -63,6 +73,7 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn permissions() -> u64 { Bridge.permissions() }
     fn ask_permission(which: u64) { Bridge.ask_permission(which) }
     fn focused_window(mut out: [u8]) -> u64 { Bridge.focused_window(mut out) }
+    fn all_windows(mut out: [u8]) -> u64 { Bridge.all_windows(mut out) }
     fn find_window(wid: u64, pid: u64) -> u64 { Bridge.find_window(wid, pid) }
     fn window_state(wid: u64) -> u64 { Bridge.window_state(wid) }
     fn put_away(wid: u64) -> u64 { Bridge.put_away(wid) }
@@ -73,10 +84,14 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn forget_snapshot(wid: u64) { Bridge.forget_snapshot(wid) }
     fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 { Bridge.play(wid, mesh, cols, rows, frames, seconds, backwards) }
     fn uncover() { Bridge.uncover() }
+    fn media(cmd: u64) { Bridge.media(cmd) }
+    fn chime() { Bridge.chime() }
+    fn login_at_start(on: u64) -> u64 { Bridge.login_at_start(on) }
+    fn login_wanted() -> u64 { Bridge.login_wanted() }
 }
 
 /// Room for one JSON answer or event.
-const TEXT_CAP: u64 = 16_384
+const TEXT_CAP: u64 = 32_768
 
 /// Runs `fill` over a scratch buffer and returns what it wrote as text.
 priv fn text_from(fill: |mut [u8]| -> u64) -> str {
@@ -91,6 +106,7 @@ priv fn text_from(fill: |mut [u8]| -> u64) -> str {
 
 pub fn next_event() -> str needs { Mac } { text_from { mut d => Mac.next_event(mut d) } }
 pub fn focused_window() -> str needs { Mac } { text_from { mut d => Mac.focused_window(mut d) } }
+pub fn all_windows() -> str needs { Mac } { text_from { mut d => Mac.all_windows(mut d) } }
 pub fn recent_apps() -> str needs { Mac } { text_from { mut d => Mac.recent_apps(mut d) } }
 
 /// Where the notch is, in points with y running down.

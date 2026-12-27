@@ -1,6 +1,6 @@
 /// The fall: a window's surface as a grid of points, each pulled into the hole.
 /// Near points go first, so the window stretches, twists and drains instead of merely shrinking.
-namespace kara
+namespace bloodynotch
 
 pub const COLS: u64 = 33
 pub const ROWS: u64 = 25

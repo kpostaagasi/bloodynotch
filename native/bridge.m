@@ -12,6 +12,10 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
+#import <IOKit/hidsystem/ev_keymap.h>
+#import <ServiceManagement/ServiceManagement.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -51,7 +55,7 @@ static NSString *json_text(id object) {
 }
 
 /// Moves the next queued event into `out`. Returns its length, 0 when the queue is empty.
-uint64_t kd_next_event(uint8_t *out, size_t cap) {
+uint64_t nt_next_event(uint8_t *out, size_t cap) {
     uint8_t drain[64];
     while (read(g_pipe[0], drain, sizeof drain) > 0) {}
     if (g_events.count == 0) return 0;
@@ -72,7 +76,7 @@ static NSScreen *notch_screen(void) {
 static CGFloat flip_height(void) { return NSScreen.screens.firstObject.frame.size.height; }
 
 /// Writes [screen_x, screen_top_y, screen_w, screen_h, notch_w, notch_h, has_notch]; y runs down.
-void kd_geometry(float *out, size_t cap) {
+void nt_geometry(float *out, size_t cap) {
     if (cap < 7) return;
     NSScreen *s = notch_screen();
     NSRect f = s.frame;
@@ -90,8 +94,9 @@ void kd_geometry(float *out, size_t cap) {
 
 // ---------------------------------------------------------------- keys
 
-enum { KEY_SWALLOW = 100, KEY_ESC = 101 };
+enum { KEY_SWALLOW = 100, KEY_ESC = 101, KEY_ALL = 103 };
 static EventHotKeyRef g_swallow_key;
+static EventHotKeyRef g_crunch_key;
 static EventHotKeyRef g_picker_keys[10];
 
 static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *ctx) {
@@ -100,13 +105,14 @@ static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *ctx) {
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof hk, NULL, &hk) != noErr) return eventNotHandledErr;
     if (hk.signature != 'KDLK') return eventNotHandledErr;
     if (hk.id == KEY_SWALLOW) push_event(@"key");
+    else if (hk.id == KEY_ALL) push_event(@"all");
     else if (hk.id == KEY_ESC) push_event(@"esc");
     else push_event([NSString stringWithFormat:@"digit:%u", hk.id]);
     return noErr;
 }
 
 /// While the picker is up, 1-9 and Esc go to it without taking focus from the user's app.
-void kd_picker_keys(uint64_t on) {
+void nt_picker_keys(uint64_t on) {
     static const UInt32 codes[9] = { kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9 };
     for (int i = 0; i < 10; i++) {
         if (on && !g_picker_keys[i]) {
@@ -120,7 +126,7 @@ void kd_picker_keys(uint64_t on) {
 }
 
 /// Seconds since the user last pressed a key or a mouse button, anywhere.
-float kd_idle_seconds(void) {
+float nt_idle_seconds(void) {
     double k = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventKeyDown);
     double m = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventLeftMouseDown);
     return (float)MIN(k, m);
@@ -139,7 +145,7 @@ static void check_pointer(void) {
 }
 
 /// Sets the area (y down) whose crossing sends `enter` and `leave`.
-void kd_hot_area(float x, float y, float w, float h) {
+void nt_hot_area(float x, float y, float w, float h) {
     // One extra point on top: the pointer rests exactly on the screen edge.
     g_hot = CGRectMake(x, flip_height() - y - h, w, h + 1);
     check_pointer();
@@ -147,10 +153,13 @@ void kd_hot_area(float x, float y, float w, float h) {
 
 // ---------------------------------------------------------------- start
 
+static void check_power(void);
+static void power_changed(void *ctx) { (void)ctx; check_power(); }
+
 static id<NSObject> g_monitors[2];
 
 /// Starts the bridge. Returns the descriptor that becomes readable when events are waiting, or -1.
-int32_t kd_start(void) {
+int32_t nt_start(void) {
     if (g_pipe[0] >= 0) return g_pipe[0];
     if (pipe(g_pipe) != 0) return -1;
     for (int i = 0; i < 2; i++) fcntl(g_pipe[i], F_SETFL, O_NONBLOCK);
@@ -160,15 +169,17 @@ int32_t kd_start(void) {
     InstallEventHandler(GetApplicationEventTarget(), on_key, 1, &spec, NULL, NULL);
     EventHotKeyID hk = { 'KDLK', KEY_SWALLOW };
     if (RegisterEventHotKey(kVK_ANSI_K, controlKey | optionKey, hk, GetApplicationEventTarget(), 0, &g_swallow_key) != noErr) push_event(@"nokey");
+    EventHotKeyID all = { 'KDLK', KEY_ALL };
+    if (RegisterEventHotKey(kVK_ANSI_K, controlKey | optionKey | shiftKey, all, GetApplicationEventTarget(), 0, &g_crunch_key) != noErr) push_event(@"noall");
 
-    // For scripts: USR1 is the shortcut, USR2 shows and hides the orbit.
-    static dispatch_source_t sources[2];
+    // For scripts: USR1 is the shortcut, USR2 shows and hides the orbit, WINCH swallows all.
+    static dispatch_source_t sources[3];
     static BOOL shown;
-    for (int i = 0; i < 2; i++) {
-        int number = i ? SIGUSR2 : SIGUSR1;
+    for (int i = 0; i < 3; i++) {
+        int number = i == 0 ? SIGUSR1 : i == 1 ? SIGUSR2 : SIGWINCH;
         signal(number, SIG_IGN);
         sources[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)number, 0, dispatch_get_main_queue());
-        dispatch_source_set_event_handler(sources[i], ^{ push_event(number == SIGUSR1 ? @"key" : (shown = !shown) ? @"enter" : @"leave"); });
+        dispatch_source_set_event_handler(sources[i], ^{ push_event(i == 0 ? @"key" : i == 2 ? @"all" : (shown = !shown) ? @"enter" : @"leave"); });
         dispatch_resume(sources[i]);
     }
 
@@ -186,6 +197,25 @@ int32_t kd_start(void) {
     [nc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; push_event(@"wake"); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *n) { (void)n; push_event(@"screen"); }];
+    // Music: the system players announce every change on the distributed notification center.
+    NSDistributedNotificationCenter *dnc = NSDistributedNotificationCenter.defaultCenter;
+    void (^music)(NSNotification *) = ^(NSNotification *n) {
+        NSDictionary *u = [n.userInfo isKindOfClass:NSDictionary.class] ? n.userInfo : @{};
+        NSString *state = [u[@"Player State"] isKindOfClass:NSString.class] ? u[@"Player State"] : @"";
+        if (state.length == 0) return;
+        NSString *name = [u[@"Name"] isKindOfClass:NSString.class] ? u[@"Name"] : @"";
+        NSString *artist = [u[@"Artist"] isKindOfClass:NSString.class] ? u[@"Artist"] : @"";
+        NSString *who = [n.name hasPrefix:@"com.spotify"] ? @"Spotify" : @"Music";
+        NSDictionary *d = @{ @"playing": @([state isEqualToString:@"Playing"]), @"title": name, @"artist": artist, @"app": who };
+        push_event([@"music:" stringByAppendingString:json_text(d)]);
+    };
+    for (NSString *note in @[ @"com.apple.iTunes.playerInfo", @"com.apple.Music.playerInfo", @"com.spotify.client.PlaybackStateChanged" ])
+        [dnc addObserverForName:note object:nil queue:NSOperationQueue.mainQueue usingBlock:music];
+
+    // Battery: the system tells us whenever the power source changes.
+    CFRunLoopSourceRef power = IOPSNotificationCreateRunLoopSource(power_changed, NULL);
+    if (power) { CFRunLoopAddSource(CFRunLoopGetMain(), power, kCFRunLoopCommonModes); CFRelease(power); }
+    check_power();
     return g_pipe[0];
 }
 
@@ -196,26 +226,30 @@ static NSPanel *notch_panel(void) {
 
 /// Hangs the notch panel from the top edge, above the menu bar and the animation overlay.
 /// (`ui` itself refuses positions inside the menu bar.)
-void kd_place_panel(void) {
+void nt_place_panel(void) {
     NSPanel *p = notch_panel();
+    if (!p) return;
     NSRect s = notch_screen().frame;
     p.level = NSStatusWindowLevel + 2;
+    // Seen on every Space and over full-screen apps.
+    p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary
+        | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorIgnoresCycle;
     [p setFrameOrigin:NSMakePoint(NSMidX(s) - p.frame.size.width / 2, NSMaxY(s) - p.frame.size.height)];
     if (NSApp.activationPolicy != NSApplicationActivationPolicyAccessory) [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 }
 
 /// At rest the panel lets every click through to the menu bar under it.
-void kd_panel_clicks(uint64_t on) { notch_panel().ignoresMouseEvents = on == 0; }
+void nt_panel_clicks(uint64_t on) { notch_panel().ignoresMouseEvents = on == 0; }
 
 // ---------------------------------------------------------------- permissions
 
 /// Bit 0: Accessibility. Bit 1: Screen Recording.
-uint64_t kd_permissions(void) {
+uint64_t nt_permissions(void) {
     return (AXIsProcessTrusted() ? 1u : 0u) | (CGPreflightScreenCaptureAccess() ? 2u : 0u);
 }
 
 /// Asks for permission `which` (same bits) and opens its System Settings page.
-void kd_ask_permission(uint64_t which) {
+void nt_ask_permission(uint64_t which) {
     NSString *pane = nil;
     if (which == 1) {
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt : @YES });
@@ -268,7 +302,7 @@ static NSString *window_link(AXUIElementRef w) {
 }
 
 /// Describes the focused window of the frontmost app as JSON, or `{"error":"..."}`.
-uint64_t kd_focused_window(uint8_t *out, size_t cap) {
+uint64_t nt_focused_window(uint8_t *out, size_t cap) {
     @autoreleasepool {
         if (!g_windows) { g_windows = [NSMutableDictionary dictionary]; g_app_hidden = [NSMutableSet set]; }
         if (!AXIsProcessTrusted()) return copy_out(@"{\"error\":\"permission\"}", out, cap);
@@ -302,8 +336,52 @@ uint64_t kd_focused_window(uint8_t *out, size_t cap) {
     }
 }
 
+/// Every ordinary on-screen window of other apps, front to back, as a JSON array.
+uint64_t nt_all_windows(uint8_t *out, size_t cap) {
+    @autoreleasepool {
+        if (!g_windows) { g_windows = [NSMutableDictionary dictionary]; g_app_hidden = [NSMutableSet set]; }
+        if (!AXIsProcessTrusted()) return copy_out(@"[]", out, cap);
+        NSMutableArray *result = [NSMutableArray array];
+        NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        for (NSDictionary *info in list) {
+            if (result.count >= 24) break;
+            if ([info[(id)kCGWindowLayer] intValue] != 0) continue;
+            pid_t pid = [info[(id)kCGWindowOwnerPID] intValue];
+            if (pid == getpid()) continue;
+            CGWindowID wid = [info[(id)kCGWindowNumber] unsignedIntValue];
+            NSDictionary *b = info[(id)kCGWindowBounds];
+            if ([b[@"Width"] doubleValue] < 220 || [b[@"Height"] doubleValue] < 140) continue;
+            if ([info[(id)kCGWindowAlpha] doubleValue] < 0.05) continue;
+            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            if (!app || app.activationPolicy != NSApplicationActivationPolicyRegular) continue;
+            AXUIElementRef ax = AXUIElementCreateApplication(pid);
+            AXUIElementSetMessagingTimeout(ax, 0.25f);
+            id found = nil;
+            for (id aw in ax_get(ax, kAXWindowsAttribute)) {
+                CGWindowID other = 0;
+                if (_AXUIElementGetWindow((__bridge AXUIElementRef)aw, &other) == kAXErrorSuccess && other == wid) { found = aw; break; }
+            }
+            CFRelease(ax);
+            if (!found) continue;
+            AXUIElementRef w = (__bridge AXUIElementRef)found;
+            if (ax_true(w, CFSTR("AXFullScreen")) || ax_true(w, kAXMinimizedAttribute)) continue;
+            g_windows[@(wid)] = found;
+            CGRect f = ax_frame(w);
+            NSString *title = ax_get(w, kAXTitleAttribute);
+            [result addObject:@{
+                @"error" : @"", @"wid" : @(wid), @"pid" : @(pid),
+                @"bundle" : app.bundleIdentifier ?: @"", @"app" : app.localizedName ?: @"", @"path" : app.bundleURL.path ?: @"",
+                @"title" : [title isKindOfClass:NSString.class] ? title : @"",
+                @"link" : window_link(w),
+                @"x" : @((int)f.origin.x), @"y" : @((int)f.origin.y), @"w" : @((int)f.size.width), @"h" : @((int)f.size.height),
+            }];
+        }
+        return copy_out(json_text(result), out, cap);
+    }
+}
+
 /// Finds a window again after a restart of BloodyNotch. Returns 1 when it still exists.
-uint64_t kd_find_window(uint64_t wid, uint64_t pid) {
+uint64_t nt_find_window(uint64_t wid, uint64_t pid) {
     if (!g_windows) { g_windows = [NSMutableDictionary dictionary]; g_app_hidden = [NSMutableSet set]; }
     if (g_windows[@(wid)]) return 1;
     AXUIElementRef ax = AXUIElementCreateApplication((pid_t)pid);
@@ -319,7 +397,7 @@ uint64_t kd_find_window(uint64_t wid, uint64_t pid) {
 }
 
 /// 0: the window is gone. 1: it is still put away. 2: it is on screen.
-uint64_t kd_window_state(uint64_t wid) {
+uint64_t nt_window_state(uint64_t wid) {
     AXUIElementRef w = window_ref(wid);
     if (!w) return 0;
     CFTypeRef v = NULL;
@@ -336,7 +414,7 @@ uint64_t kd_window_state(uint64_t wid) {
 /// Puts the window away without closing it. An app with one window is hidden, which is instant;
 /// otherwise the window is parked in the screen corner and minimized, so the Dock's own
 /// animation stays out of sight.
-uint64_t kd_put_away(uint64_t wid) {
+uint64_t nt_put_away(uint64_t wid) {
     AXUIElementRef w = window_ref(wid);
     if (!w) return 0;
     pid_t pid = 0;
@@ -347,7 +425,7 @@ uint64_t kd_put_away(uint64_t wid) {
     for (id other in standard_windows(ax)) if (!ax_true((__bridge AXUIElementRef)other, kAXMinimizedAttribute)) visible++;
     CFRelease(ax);
     if (visible <= 1) {
-        // `hide` often answers NO and hides anyway; `kd_window_state` tells the truth afterwards.
+        // `hide` often answers NO and hides anyway; `nt_window_state` tells the truth afterwards.
         [app hide];
         [g_app_hidden addObject:@(wid)];
         return 1;
@@ -366,9 +444,9 @@ uint64_t kd_put_away(uint64_t wid) {
 }
 
 /// Brings the window back to its old place, in front. Returns 0 when it no longer exists.
-uint64_t kd_bring_back(uint64_t wid, float x, float y, float width, float height) {
+uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height) {
     AXUIElementRef w = window_ref(wid);
-    if (!w || kd_window_state(wid) == 0) return 0;
+    if (!w || nt_window_state(wid) == 0) return 0;
     pid_t pid = 0;
     AXUIElementGetPid(w, &pid);
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
@@ -394,7 +472,7 @@ uint64_t kd_bring_back(uint64_t wid, float x, float y, float width, float height
 }
 
 /// Opens the app (and its document, when known) for a window that no longer exists.
-void kd_reopen(const uint8_t *path, size_t path_len, const uint8_t *link, size_t link_len) {
+void nt_reopen(const uint8_t *path, size_t path_len, const uint8_t *link, size_t link_len) {
     NSURL *app = [NSURL fileURLWithPath:text_in(path, path_len)];
     NSString *l = text_in(link, link_len);
     NSURL *doc = l.length ? ([NSURL URLWithString:l].scheme ? [NSURL URLWithString:l] : [NSURL fileURLWithPath:l]) : nil;
@@ -404,7 +482,7 @@ void kd_reopen(const uint8_t *path, size_t path_len, const uint8_t *link, size_t
 }
 
 /// The most recently used apps as a JSON array of {bundle, app, path}, newest first.
-uint64_t kd_recent_apps(uint8_t *out, size_t cap) {
+uint64_t nt_recent_apps(uint8_t *out, size_t cap) {
     @autoreleasepool {
         NSMutableArray *found = [NSMutableArray array];
         for (NSString *dir in @[ @"/Applications", @"/System/Applications", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"] ]) {
@@ -453,7 +531,7 @@ static CGImageRef stand_in(NSString *path, CGSize size) CF_RETURNS_RETAINED {
 }
 
 /// Photographs the window, then sends `shot:<wid>`.
-void kd_snapshot(uint64_t wid, const uint8_t *path, size_t path_len, float w, float h) {
+void nt_snapshot(uint64_t wid, const uint8_t *path, size_t path_len, float w, float h) {
     if (!g_shots) g_shots = [NSMutableDictionary dictionary];
     NSString *app_path = text_in(path, path_len);
     void (^done)(CGImageRef) = ^(CGImageRef img) {
@@ -478,7 +556,7 @@ void kd_snapshot(uint64_t wid, const uint8_t *path, size_t path_len, float w, fl
     }];
 }
 
-void kd_forget_snapshot(uint64_t wid) { [g_shots removeObjectForKey:@(wid)]; }
+void nt_forget_snapshot(uint64_t wid) { [g_shots removeObjectForKey:@(wid)]; }
 
 // ---------------------------------------------------------------- mesh animation
 
@@ -640,8 +718,8 @@ static NSString *const kShader =
 static KDPlayer *g_player;
 
 /// Plays `frames` meshes of `cols` x `rows` vertices over `seconds`. Sends `cover` once the first
-/// frame is up and `played` at the end. Played backwards, the last frame stays until `kd_uncover`.
-uint64_t kd_play(uint64_t wid, const float *mesh, size_t len, uint64_t cols, uint64_t rows, uint64_t frames, float seconds, uint64_t backwards) {
+/// frame is up and `played` at the end. Played backwards, the last frame stays until `nt_uncover`.
+uint64_t nt_play(uint64_t wid, const float *mesh, size_t len, uint64_t cols, uint64_t rows, uint64_t frames, float seconds, uint64_t backwards) {
     if (cols < 2 || rows < 2 || frames < 2 || len != cols * rows * frames * 3) return 0;
     CGImageRef img = (__bridge CGImageRef)g_shots[@(wid)];
     if (!img) return 0;
@@ -671,6 +749,71 @@ uint64_t kd_play(uint64_t wid, const float *mesh, size_t len, uint64_t cols, uin
 }
 
 /// Removes the last frame of a backwards animation, once the real window is under it.
-void kd_uncover(void) {
+void nt_uncover(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [g_player hide]; });
+}
+
+// ---------------------------------------------------------------- music keys, chime, power, login
+
+/// Posts a media key (0 play/pause, 1 next, 2 previous) to whatever app is playing.
+void nt_media(uint64_t cmd) {
+    int key = cmd == 1 ? NX_KEYTYPE_NEXT : cmd == 2 ? NX_KEYTYPE_PREVIOUS : NX_KEYTYPE_PLAY;
+    for (int down = 1; down >= 0; down--) {
+        NSEvent *e = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:0xa00 timestamp:0 windowNumber:0 context:nil subtype:8
+                                           data1:((key << 16) | ((down ? 0xa : 0xb) << 8)) data2:-1];
+        CGEventPost(kCGHIDEventTap, e.CGEvent);
+    }
+}
+
+/// A short chime when a focus session ends.
+void nt_chime(void) {
+    NSSound *sound = [NSSound soundNamed:@"Glass"];
+    if (!sound) sound = [NSSound soundNamed:@"Ping"];
+    [sound play];
+}
+
+static NSString *g_power_last;
+
+static NSString *power_json(void) {
+    BOOL present = NO, charging = NO, plugged = NO;
+    int pct = 0;
+    CFTypeRef blob = IOPSCopyPowerSourcesInfo();
+    CFArrayRef list = blob ? IOPSCopyPowerSourcesList(blob) : NULL;
+    if (list && CFArrayGetCount(list) > 0) {
+        NSDictionary *d = (__bridge NSDictionary *)IOPSGetPowerSourceDescription(blob, CFArrayGetValueAtIndex(list, 0));
+        if ([d isKindOfClass:NSDictionary.class]) {
+            double cur = [d[@kIOPSCurrentCapacityKey] doubleValue], mx = [d[@kIOPSMaxCapacityKey] doubleValue];
+            if (mx > 0) pct = (int)lround(cur * 100.0 / mx);
+            charging = [d[@kIOPSIsChargingKey] boolValue];
+            plugged = [d[@kIOPSPowerSourceStateKey] isEqual:@kIOPSACPowerValue];
+            present = [d[@kIOPSIsPresentKey] boolValue];
+        }
+    }
+    if (list) CFRelease(list);
+    if (blob) CFRelease(blob);
+    return json_text(@{ @"present": @(present), @"pct": @(pct), @"charging": @(charging), @"plugged": @(plugged) });
+}
+
+static void check_power(void) {
+    NSString *j = power_json();
+    if (g_power_last && [j isEqual:g_power_last]) return;
+    g_power_last = j;
+    push_event([@"power:" stringByAppendingString:j]);
+}
+
+/// 1 when the app is registered to start at login.
+int64_t nt_login_wanted(void) {
+    if (@available(macOS 13.0, *)) return [SMAppService mainAppService].status == SMAppServiceStatusEnabled ? 1 : 0;
+    return 0;
+}
+
+/// Registers or unregisters starting at login. Returns 1 on success.
+uint64_t nt_login_at_start(uint64_t on) {
+    if (@available(macOS 13.0, *)) {
+        NSError *err = nil;
+        BOOL ok = on ? [[SMAppService mainAppService] registerAndReturnError:&err] : [[SMAppService mainAppService] unregisterAndReturnError:&err];
+        if (!ok) NSLog(@"bloodynotch: login item: %@", err.localizedDescription);
+        return ok ? 1 : 0;
+    }
+    return 0;
 }

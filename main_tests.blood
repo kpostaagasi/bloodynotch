@@ -1,12 +1,16 @@
 /// The whole life of a window, against a Mac that lives in memory.
-namespace kara
+namespace bloodynotch
 
 priv fn fill_text(mut out: [u8], s: str) -> u64 {
     for i in 0..s.len() { out[i] = s.byte(i) }
     s.len()
 }
 
-/// A Mac with one Safari window (7) in front, which obeys every request.
+priv fn safari8() -> Win { Win { wid: 7, pid: 1, bundle: "com.apple.Safari", app: "Safari", title: "Funds", x: 100, y: 80, w: 800, h: 600 } }
+priv fn notes() -> Win { Win { wid: 8, pid: 2, bundle: "com.apple.Notes", app: "Notes", title: "Plan", x: 140, y: 120, w: 700, h: 500 } }
+priv fn excel() -> Win { Win { wid: 9, pid: 3, bundle: "com.microsoft.Excel", app: "Excel", title: "Budget", x: 180, y: 160, w: 900, h: 620 } }
+
+/// A Mac with three windows on screen, which obeys every request.
 priv layer CalmMac: Mac {
     fn start() -> i32 { 3 }
     fn next_event(mut _out: [u8]) -> u64 { 0 }
@@ -18,8 +22,10 @@ priv layer CalmMac: Mac {
     fn idle_seconds() -> f32 { 60.0 }
     fn permissions() -> u64 { 3 }
     fn ask_permission(_which: u64) {}
-    fn focused_window(mut out: [u8]) -> u64 {
-        fill_text(mut out, std.json.encode(Win { wid: 7, pid: 1, bundle: "com.apple.Safari", app: "Safari", title: "Fonlar", x: 100, y: 80, w: 800, h: 600 }))
+    fn focused_window(mut out: [u8]) -> u64 { fill_text(mut out, std.json.encode(safari8())) }
+    fn all_windows(mut out: [u8]) -> u64 {
+        let ws: Vec<Win> = [safari8(), notes(), excel()]
+        fill_text(mut out, std.json.encode(ws))
     }
     fn find_window(_wid: u64, _pid: u64) -> u64 { 1 }
     fn window_state(_wid: u64) -> u64 { 1 }
@@ -34,6 +40,10 @@ priv layer CalmMac: Mac {
     fn forget_snapshot(_wid: u64) {}
     fn play(_wid: u64, _mesh: [f32], _cols: u64, _rows: u64, _frames: u64, _seconds: f32, _backwards: u64) -> u64 { 1 }
     fn uncover() {}
+    fn media(_cmd: u64) {}
+    fn chime() {}
+    fn login_at_start(_on: u64) -> u64 { 1 }
+    fn login_wanted() -> u64 { 0 }
 }
 
 priv fn fresh() -> State { State { file: "/items.json", now: Now { secs: 1_798_372_800, offset: 10_800 } } }
@@ -42,6 +52,16 @@ priv fn fresh() -> State { State { file: "/items.json", now: Now { secs: 1_798_3
 priv fn swallowed() -> State needs { Mac, std.sys.Fs } {
     let s = fresh()
     event(mut s, "key")
+    event(mut s, "shot:7")
+    event(mut s, "cover")
+    event(mut s, "played")
+    s
+}
+
+/// Runs swallow-all the same way.
+priv fn crunched(minutes: i64) -> State needs { Mac, std.sys.Fs } {
+    let s = fresh()
+    begin_all(mut s, minutes)
     event(mut s, "shot:7")
     event(mut s, "cover")
     event(mut s, "played")
@@ -117,5 +137,82 @@ test "a missing or damaged file starts empty" {
         assert load("/none.json").is_empty()
         std.sys.write_text("/bad.json", "{oops")?
         assert load("/bad.json").is_empty()
+    }
+}
+
+test "swallow-all puts every window in one batch and asks once" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        begin_all(mut s, 0)
+        assert s.phase is .Shooting && s.pending.len() == 2
+        event(mut s, "shot:7")
+        assert s.phase is .Swallowing
+        event(mut s, "cover")
+        assert s.items.len() == 3 && load("/items.json").len() == 3
+        event(mut s, "played")
+        assert s.phase is .Picking && batch_len(s) == 3
+        event(mut s, "digit:1")
+        assert s.phase is .Idle
+        for it in s.items { assert it.at == s.now.secs + 1_200 && it.batch == 1 }
+    }
+}
+
+test "a focus session returns everything when the timer rings" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = crunched(25)
+        assert s.phase is .Idle
+        assert s.items.len() == 3
+        assert s.items[0].focus && s.items[1].focus && s.items[2].focus
+        assert s.items[0].at == s.now.secs + 1_500 && s.items[2].at == s.now.secs + 1_500
+        assert focus_left(s) == 1_500
+        assert has_ears(s)
+        // Due: every window of the batch is queued.
+        let later = Now { secs: s.now.secs + 1_500, offset: s.now.offset }
+        for it in s.items { assert it.is_due(later) }
+    }
+}
+
+test "a returning batch comes back together" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = crunched(0)
+        event(mut s, "digit:2")
+        for it in s.items { wants_back(mut s, it.win.wid) }
+        next_return(mut s)
+        assert s.phase is .Spitting
+        event(mut s, "played")
+        assert s.items.is_empty() && s.phase is .Idle && s.queue.is_empty()
+    }
+}
+
+test "calling one window back leaves the rest of the batch inside" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = crunched(0)
+        event(mut s, "digit:2")
+        // What Msg.Call does for one planet.
+        let wid = s.items[0].win.wid
+        s.items[0].batch = 0
+        wants_back(mut s, wid)
+        next_return(mut s)
+        event(mut s, "played")
+        assert s.items.len() == 2 && s.phase is .Idle
+        assert focus_left(s) == 0
+    }
+}
+
+test "music and power reach the ears" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        assert !has_ears(s)
+        event(mut s, "music:{\"playing\":true,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\"}")
+        assert s.music.playing && s.music.title == "Time" && has_ears(s)
+        event(mut s, "music:{\"playing\":false,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\"}")
+        assert !s.music.playing && !has_ears(s)
+        // The first report is the baseline; plugging in afterwards flashes the charge.
+        event(mut s, "power:{\"present\":true,\"pct\":80,\"charging\":false,\"plugged\":false}")
+        assert s.power_seen && s.flash_until == 0
+        event(mut s, "power:{\"present\":true,\"pct\":82,\"charging\":true,\"plugged\":true}")
+        assert s.flash_until == s.now.secs + 5 && s.flash_text == "82%" && has_ears(s)
+        event(mut s, "power:{\"present\":true,\"pct\":18,\"charging\":false,\"plugged\":false}")
+        assert s.flash_text == "18%" && s.flash_icon == "battery.25"
     }
 }

@@ -1,5 +1,5 @@
 /// What the hole holds, and when each window is due.
-namespace kara
+namespace bloodynotch
 
 /// A window as the bridge describes it.
 @derive(std.Json)
@@ -33,6 +33,10 @@ pub struct Item {
     pub at: i64 = 0
     pub wait_bundle: str = ""
     pub wait_app: str = ""
+    /// Windows swallowed together share a batch and return together. 0 for a single window.
+    pub batch: u64 = 0
+    /// Part of a focus session: the ears count the time down.
+    pub focus: bool = false
 }
 
 const DAY: i64 = 86_400
@@ -50,7 +54,7 @@ priv fn weekday_of(day: i64) -> i64 { (day + 3) % 7 }
 
 priv fn day_name(day: i64) -> str {
     match weekday_of(day) {
-        0 => "Pazartesi", 1 => "Salı", 2 => "Çarşamba", 3 => "Perşembe", 4 => "Cuma", 5 => "Cumartesi", _ => "Pazar",
+        0 => "Monday", 1 => "Tuesday", 2 => "Wednesday", 3 => "Thursday", 4 => "Friday", 5 => "Saturday", _ => "Sunday",
     }
 }
 
@@ -69,29 +73,32 @@ pub fn choices(now: Now) -> Vec<Choice> {
     let night = clock < 18_000
     let monday = today + 7 - weekday_of(today)
     [
-        Choice { label: "20 dakika sonra", at: now.secs + 1_200 },
-        Choice { label: "1 saat sonra", at: now.secs + 3_600 },
-        Choice { label: if late { "Yarın akşam 20.00" } else { "Bu akşam 20.00" }, at: utc(if late { today + 1 } else { today }, EVENING, now) },
-        Choice { label: if night { "Bu sabah 09.00" } else { "Yarın sabah 09.00" }, at: utc(if night { today } else { today + 1 }, MORNING, now) },
+        Choice { label: "In 20 minutes", at: now.secs + 1_200 },
+        Choice { label: "In an hour", at: now.secs + 3_600 },
+        Choice { label: if late { "Tomorrow evening, 20:00" } else { "This evening, 20:00" }, at: utc(if late { today + 1 } else { today }, EVENING, now) },
+        Choice { label: if night { "This morning, 09:00" } else { "Tomorrow morning, 09:00" }, at: utc(if night { today } else { today + 1 }, MORNING, now) },
         // On a Sunday, Monday morning is already offered as tomorrow.
-        if monday == today + 1 { Choice { label: "3 saat sonra", at: now.secs + 10_800 } } else { Choice { label: "Pazartesi 09.00", at: utc(monday, MORNING, now) } },
+        if monday == today + 1 { Choice { label: "In 3 hours", at: now.secs + 10_800 } } else { Choice { label: "Monday, 09:00", at: utc(monday, MORNING, now) } },
     ]
 }
 
-/// "yarın 09.00", "Excel açılınca" or "sen çağırınca".
+/// "tomorrow 09:00", "when Excel opens" or "when you call it".
 pub fn Item.when(it: Item, now: Now) -> str {
-    if !it.wait_bundle.is_empty() { return "${it.wait_app} açılınca" }
-    if it.at == 0 { return "sen çağırınca" }
+    if !it.wait_bundle.is_empty() { return "when ${it.wait_app} opens" }
+    if it.at == 0 { return "when you call it" }
     let local = it.at + now.offset
     let day = local / DAY
     let clock = local % DAY
-    let hm = "${two(clock / 3_600)}.${two(clock % 3_600 / 60)}"
+    let hm = "${two(clock / 3_600)}:${two(clock % 3_600 / 60)}"
     let ahead = day - (now.secs + now.offset) / DAY
-    if ahead <= 0 { "bugün $hm" } else if ahead == 1 { "yarın $hm" } else { "${day_name(day)} $hm" }
+    if ahead <= 0 { "today $hm" } else if ahead == 1 { "tomorrow $hm" } else { "${day_name(day)} $hm" }
 }
 
 pub fn Item.is_due(it: Item, now: Now) -> bool { it.at > 0 && it.at <= now.secs }
 pub fn Item.waits_for(it: Item, bundle: str) -> bool { !it.wait_bundle.is_empty() && it.wait_bundle == bundle }
+
+/// `secs` as m:ss for the countdown in the ear.
+pub fn mmss(secs: i64) -> str { "${secs / 60}:${two(secs % 60)}" }
 
 /// `s` cut to `n` characters, with an ellipsis when something is missing.
 pub fn short(s: str, n: u64) -> str {

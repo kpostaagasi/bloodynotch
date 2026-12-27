@@ -1,4 +1,4 @@
-namespace kara
+namespace bloodynotch
 
 // 2026-12-27 is a Sunday. Istanbul is UTC+3.
 const TR: i64 = 10_800
@@ -11,19 +11,19 @@ test "afternoon choices" {
     let now = at_local(15, 0)
     let c = choices(now)
     assert c[0].at == now.secs + 1_200
-    assert c[2].label == "Bu akşam 20.00" && c[2].at == now.secs + 5 * 3_600
-    assert c[3].label == "Yarın sabah 09.00" && c[3].at == now.secs + 18 * 3_600
-    assert c[4].label == "3 saat sonra"
+    assert c[2].label == "This evening, 20:00" && c[2].at == now.secs + 5 * 3_600
+    assert c[3].label == "Tomorrow morning, 09:00" && c[3].at == now.secs + 18 * 3_600
+    assert c[4].label == "In 3 hours"
     let friday = Now { secs: now.secs - 2 * 86_400, offset: TR }
-    assert choices(friday)[4].label == "Pazartesi 09.00" && choices(friday)[4].at == c[3].at
+    assert choices(friday)[4].label == "Monday, 09:00" && choices(friday)[4].at == c[3].at
 }
 
 test "late evening moves to tomorrow, and night means this morning" {
     let late = at_local(23, 0)
-    assert choices(late)[2].label == "Yarın akşam 20.00"
+    assert choices(late)[2].label == "Tomorrow evening, 20:00"
     assert choices(late)[2].at == late.secs + 21 * 3_600
     let night = at_local(1, 0)
-    assert choices(night)[3].label == "Bu sabah 09.00"
+    assert choices(night)[3].label == "This morning, 09:00"
     assert choices(night)[3].at == night.secs + 8 * 3_600
 }
 
@@ -37,11 +37,11 @@ test "every choice lies in the future" {
 test "when reads naturally" {
     let now = at_local(15, 0)
     let c = choices(now)
-    assert item(c[2].at).when(now) == "bugün 20.00"
-    assert item(c[3].at).when(now) == "yarın 09.00"
-    assert item(c[3].at + 2 * 86_400).when(now) == "Çarşamba 09.00"
-    assert item(0).when(now) == "sen çağırınca"
-    assert Item { wait_bundle: "com.microsoft.Excel", wait_app: "Excel", ..item(0) }.when(now) == "Excel açılınca"
+    assert item(c[2].at).when(now) == "today 20:00"
+    assert item(c[3].at).when(now) == "tomorrow 09:00"
+    assert item(c[3].at + 2 * 86_400).when(now) == "Wednesday 09:00"
+    assert item(0).when(now) == "when you call it"
+    assert Item { wait_bundle: "com.microsoft.Excel", wait_app: "Excel", ..item(0) }.when(now) == "when Excel opens"
 }
 
 test "due only after its time, and never by app name alone" {
@@ -53,12 +53,19 @@ test "due only after its time, and never by app name alone" {
 }
 
 test "items survive a round trip to disk" {
-    let items: Vec<Item> = [Item { win: Win { app: "Excel", title: "Fon \"A\" – özet", wid: 42, x: -1200 }, at: 99 }]
+    let items: Vec<Item> = [Item { win: Win { app: "Excel", title: "Fund \"A\" – summary", wid: 42, x: -1200 }, at: 99, batch: 3, focus: true }]
     let back: Vec<Item> = std.json.decode(std.json.encode(items))?
-    assert back.len() == 1 && back[0].win.title == "Fon \"A\" – özet" && back[0].win.x == -1200 && back[0].at == 99
+    assert back.len() == 1 && back[0].win.title == "Fund \"A\" – summary" && back[0].win.x == -1200 && back[0].at == 99
+    assert back[0].batch == 3 && back[0].focus
 }
 
 test "short keeps whole letters" {
     assert short("Çalışma", 3) == "Çal…"
     assert short("abc", 3) == "abc"
+}
+
+test "the countdown reads m:ss" {
+    assert mmss(1_499) == "24:59"
+    assert mmss(59) == "0:59"
+    assert mmss(3_600) == "60:00"
 }

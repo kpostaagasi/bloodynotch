@@ -1,39 +1,107 @@
 # BloodyNotch
 
-A black hole in the MacBook notch. It swallows the window you don't want to deal with now and gives it back at the right moment. Written in [Blood](https://github.com/anomalyco/blood) 0.0.25 with a small Objective-C bridge.
+**The MacBook notch is a black hole. Put your windows in it — and get them back when you actually need them.**
 
-- **⌃⌥K** swallows the front window. Then press **1–6** to say when it should return: in a while, tonight, tomorrow, or when an app opens. **Esc** gives it straight back.
-- Hover the notch to see what is inside. Click a planet to call its window back now.
-- A scheduled window waits until you stop typing for two seconds, so it never steals the keyboard mid-word.
-- No answer within 30 seconds: the window stays inside until you call it.
-- Quitting from the panel returns every window.
+![A window stretches and drains into the notch](docs/demo.gif)
 
-## Build
+Press **⌃⌥K** on a window you can't deal with right now. It bends, stretches and drains into the notch like it never existed. Tell the hole when it should come back — in 20 minutes, this evening, when Excel launches — and the window climbs back out exactly where it was.
 
-Needs an Apple silicon Mac with macOS 15, Xcode Command Line Tools and Blood 0.0.25.
+Written in [Blood](https://github.com/anomalyco/blood) with a small Objective-C bridge for the macOS APIs a young language can't reach yet.
+
+## What it does
+
+| | |
+|---|---|
+| **⌃⌥K — swallow the front window** | A 48-frame warp mesh twists a snapshot of the real window into the notch. |
+| **⇧⌃⌥K — swallow all of them** | Every window on screen goes in as one batch and comes back together. |
+| **Focus 25 / Focus 50** | Swallows every window for a session. The time left counts down in the notch, and a chime calls your windows back when it rings. |
+| **When should it come back?** | In 20 minutes · in an hour · this evening 20:00 · tomorrow morning 09:00 · Monday 09:00 — or **when an app opens**. |
+| **Hover the notch** | The windows circle the black hole like planets. Hover one to read its title and due time; click it to bring it back now. |
+| **Type in peace** | A due window waits until you have been off the keyboard for two seconds, so it never pops in mid-sentence. |
+| **Quit safely** | Quitting gives every window back. If the app crashes, the list is on disk and the windows return after a restart. |
+| **When music plays** | The notch turns into four pulsing bars and a ♪. Open it for the track and ⏮ ⏯ ⏭ (Music and Spotify). |
+| **Plug in the charger** | The notch flashes the charge for a few seconds, and warns you at 20% on battery. |
+| **Start at login** | One toggle in the open panel. |
+
+## Install
+
+Requires macOS 15 or later on Apple silicon.
+
+1. Download `BloodyNotch.zip` from the [latest release](https://github.com/kpostaagasi/bloodynotch/releases/latest).
+2. Unzip it, drag **BloodyNotch.app** to *Applications* and open it.
+3. It asks for two permissions, each only the first time:
+   - **Accessibility** — to put other apps' windows away and place them back.
+   - **Screen Recording** — to draw a picture of the window while it falls. Snapshots stay in memory and never leave your Mac.
+
+Or with Homebrew:
 
 ```sh
-./tools/install.sh        # builds, signs and copies to ~/Applications
-blood test                # no windows are touched
+brew install --cask kpostaagasi/tap/bloodynotch
 ```
 
-It asks for Accessibility (to move other apps' windows) and Screen Recording (to picture the window for the animation). Pictures stay in memory; nothing leaves the Mac.
+## Using it
 
-## Layout
+| Input | What happens |
+|---|---|
+| `⌃⌥K` | Swallow the front window |
+| `⇧⌃⌥K` | Swallow every window on screen |
+| `1`–`6` | Pick a return time in the panel that opens after swallowing |
+| `Esc` | Give the window straight back |
+| Hover the notch | Show what is inside the hole (planets) and the controls |
+| Click a planet | Bring that window back now |
+
+The panel that opens after a swallow stays up for 30 seconds. Let it time out and the window simply waits in the hole until you click it.
+
+## Build from source
+
+You need [Blood](https://github.com/anomalyco/blood) **0.0.25** and the Xcode Command Line Tools:
+
+```sh
+./tools/install.sh     # builds, signs, copies to ~/Applications
+blood test             # 23 tests, no windows are touched
+```
+
+`./tools/install.sh` picks your `Apple Development` or `Developer ID` identity if you have one, so the two permissions survive rebuilds.
+
+## How it works
+
+Blood does the thinking and the drawing; `native/bridge.m` does the macOS.
+
+- **State and timing** (`main.blood`, `items.blood`) — one state record, one `update` per message, persisted to `~/Library/Application Support/BloodyNotch/items.json`. A swallowed window is written to disk at the first visible frame of the animation, so a crash can never lose it.
+- **The fall** (`warp.blood`) — the window is cut into a 33 × 25 grid. Each point is pulled toward the notch with a gravity ease and a twist; near points leave first so the surface stretches instead of shrinking.
+- **The look** (`view.blood`) — the notch, the accretion disc, the orbits, the picker and the equaliser are drawn in `ui` canvases. Idle CPU is 0% and no timers run unless something is moving or playing.
+- **The bridge** (`bridge.blood`, `native/bridge.m`) — Accessibility for finding, hiding and replacing windows, ScreenCaptureKit for the snapshot, a Metal shader for the 48-frame playback on a transparent overlay, Carbon hotkeys, `NSDistributedNotificationCenter` for the music players, IOKit for the battery, `SMAppService` for login.
 
 | File | Holds |
 |---|---|
 | `main.blood` | state, phases, the event loop |
-| `items.blood` | scheduling: choices, due times, wording |
-| `warp.blood` | the falling animation, as a grid of points |
+| `items.blood` | return times, wording, countdown |
+| `warp.blood` | the falling animation as a grid of points |
 | `view.blood` | everything drawn in the notch |
 | `bridge.blood` | the `Mac` service, its live layer and the C imports |
-| `native/bridge.m` | Accessibility, ScreenCaptureKit, global keys, Metal playback |
-
-Swallowed windows are listed in `~/Library/Application Support/BloodyNotch/items.json`. For scripts, `kill -USR1` is the shortcut and `kill -USR2` toggles the orbit.
+| `native/bridge.m` | Accessibility, ScreenCaptureKit, Metal playback, music, power, login |
 
 ## Limits
 
 - Full-screen windows and windows on another Space can't be swallowed.
-- If the app quits meanwhile, its window returns by reopening the app and, when known, its document.
-- Blood is pre-alpha: pin the compiler and expect upgrades to need changes.
+- Apple silicon only. Intel Macs are untested and unsupported.
+- If an app quits while its window is in the hole, the window comes back by reopening the app — and its document, when macOS lets us read its address.
+- Music covers the Music and Spotify apps; browser players are not seen.
+- Blood is pre-alpha: the toolchain version is pinned and upgrades may need small changes.
+
+## Roadmap
+
+- **File shelf** — drop a file into the notch and drag it back out later.
+- **Return when a command finishes** — `git push && pytest` in a swallowed terminal brings the window back when it exits.
+- **Return when you get back** — come back at a chosen Wi-Fi network.
+- **Ignore list and custom shortcuts**.
+
+Issues and pull requests are welcome. If you found a bug, tell me which app and window it happened with.
+
+## Prior art
+
+File shelves and black holes in the notch have been explored before — see [NotchDrop](https://github.com/Lakr233/NotchDrop), [boring.notch](https://github.com/TheBoredTeam/boring.notch) and [EventHorizon](https://github.com/Zapeman02/EventHorizon) for a notch that eats files. Snoozing a window has its own take in [bring-later](https://github.com/shivashis-adhikari/bring-later). BloodyNotch's angle is the window itself going into the hole and coming back on your schedule.
+
+## License
+
+[MIT](LICENSE) © 2026 Kamil Postaağası

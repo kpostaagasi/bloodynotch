@@ -37,6 +37,7 @@ jobs:
           tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
 
+      - run: blood pkg fetch
       - run: blood check
       - run: blood test
       - name: Build

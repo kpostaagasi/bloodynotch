@@ -1,0 +1,41 @@
+name: Bug report
+description: Something went wrong with a window or the notch
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected. A screen recording helps; check it for private windows first.
+    validations:
+      required: true
+  - type: input
+    id: window
+    attributes:
+      label: Which app and window?
+      placeholder: Safari, one window with three tabs
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: BloodyNotch version
+      description: Shown at the bottom of Settings
+      placeholder: 0.3.1
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version
+      placeholder: MacBook Pro 14-inch M3, macOS 15.6
+    validations:
+      required: true
+  - type: dropdown
+    id: displays
+    attributes:
+      label: Displays
+      options:
+        - Built-in display only
+        - Built-in and external
+        - External only

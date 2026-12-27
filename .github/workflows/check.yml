@@ -1,0 +1,45 @@
+name: check
+
+on:
+  push:
+    branches: [main, "page/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.25"
+  BLOOD_SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+
+jobs:
+  mac:
+    name: Check, test and build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        run: |
+          set -euo pipefail
+          url="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-macos-arm64.tar.gz"
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/blood.tar.gz"
+          echo "${BLOOD_SHA256}  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/blood"
+          tar xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          dirname "$(find "$RUNNER_TEMP/blood" -type f -name blood -perm -u+x | head -1)" >> "$GITHUB_PATH"
+
+      - run: blood check
+      - run: blood test
+      - name: Build
+        run: |
+          mkdir -p build
+          blood build bloodynotch.main --release -o build/bloodynotch

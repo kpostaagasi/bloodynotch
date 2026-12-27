@@ -21,7 +21,7 @@ Written in [Blood](https://github.com/anomalyco/blood) with a small Objective-C 
 | **Quit safely** | Quitting gives every window back. If the app crashes, the list is on disk and the windows return after a restart. |
 | **When music plays** | The notch turns into four pulsing bars and a ♪. Open it for the track and ⏮ ⏯ ⏭ (Music and Spotify). |
 | **Plug in the charger** | The notch flashes the charge for a few seconds, and warns you at 20% on battery. |
-| **Start at login** | One toggle in the open panel. |
+| **Start at login** | A toggle in **Settings** — the gear button in the open panel. |
 
 ## Install
 
@@ -51,6 +51,7 @@ brew install --cask bloodynotch
 | `Esc` | Give the window straight back |
 | Hover the notch | Show what is inside the hole (planets) and the controls |
 | Click a planet | Bring that window back now |
+| Settings (gear button) | Start at login and the version. Esc or "Done" closes it |
 
 The panel that opens after a swallow stays up for 30 seconds. Let it time out and the window simply waits in the hole until you click it.
 

@@ -216,3 +216,21 @@ test "music and power reach the ears" {
         assert s.flash_text == "18%" && s.flash_icon == "battery.25"
     }
 }
+
+test "settings return to the panel on Esc and leave closes everything" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        event(mut s, "enter")
+        assert s.phase is .Open
+        enter(mut s, .Settings)
+        assert s.phase is .Settings
+        event(mut s, "esc")
+        assert s.phase is .Open
+        // Esc outside the picker and settings does nothing.
+        event(mut s, "esc")
+        assert s.phase is .Open
+        enter(mut s, .Settings)
+        event(mut s, "leave")
+        assert s.phase is .Idle
+    }
+}

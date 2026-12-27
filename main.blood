@@ -12,6 +12,8 @@ pub enum Phase {
     PickingApp
     /// The pointer is on the notch: the orbit is showing.
     Open
+    /// The gear opened the settings card.
+    Settings
     Spitting
     Notice
 }
@@ -91,6 +93,10 @@ pub enum Msg {
     /// 0 play/pause, 1 next, 2 previous.
     Media { cmd: u64 }
     Login
+    /// Open the settings card from the panel.
+    Settings
+    /// Close the settings card and return to the panel.
+    Back
     Grant
     Quit
 }
@@ -139,7 +145,7 @@ priv fn read_now(mut s: State) needs { std.sys.Clock } {
 priv fn enter(mut s: State, p: Phase) needs { Mac } {
     s.phase = p
     Mac.panel_clicks(if p is .Idle { 0 } else { 1 })
-    Mac.picker_keys(if p is .Picking | .PickingApp { 1 } else { 0 })
+    Mac.picker_keys(if p is .Picking | .PickingApp | .Settings { 1 } else { 0 })
     let z = shape_size(s)
     let slack: f32 = if p is .Idle { 0.0 } else { 10.0 }
     Mac.hot_area(s.geo.x + (s.geo.w - z.w) / 2.0 - slack, s.geo.y, z.w + 2.0 * slack, z.h + slack)
@@ -318,7 +324,7 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e == "esc" { cancel(mut s) }
     else if e.starts_with("digit:") { pick(mut s, std.num.parse_u64(e[6..]) ?? 0) }
     else if e == "enter" { if s.phase is .Idle { drop_returned(mut s); enter(mut s, .Open) } }
-    else if e == "leave" { if s.phase is .Open { enter(mut s, .Idle) } }
+    else if e == "leave" { if s.phase is .Open | .Settings { enter(mut s, .Idle) } }
     else if e.starts_with("shot:") {
         if (std.num.parse_u64(e[5..]) ?? 0) != s.cur.win.wid { return }
         if s.phase is .Shooting {
@@ -414,6 +420,7 @@ priv fn played(mut s: State) needs { Mac, std.sys.Fs } {
 }
 
 priv fn cancel(mut s: State) needs { Mac } {
+    if s.phase is .Settings { enter(mut s, .Open); return }
     if !(s.phase is .Picking | .PickingApp) { return }
     wants_back(mut s, s.cur.win.wid)
     next_return(mut s)
@@ -454,6 +461,8 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, 
         .Crunch => begin_all(mut s, 0),
         .Focus { minutes } => begin_all(mut s, minutes.to_i64()),
         .Media { cmd } => Mac.media(cmd),
+        .Settings => { if s.phase is .Open { enter(mut s, .Settings) } },
+        .Back => cancel(mut s),
         .Login => {
             let on = if s.login { 0u64 } else { 1u64 }
             if Mac.login_at_start(on) == 1 {
@@ -486,7 +495,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     sh.window_with(1u8, "BloodyNotch", ui.app.WindowSpec { kind: .OverlayHud { size: stage_size(s.geo) } })
     sh.on_quit(.Quit)
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
-    if s.phase is .Open | .Shooting | .Swallowing | .Spitting { sh.every("frame", std.time.millis(16), .Frame) }
+    if s.phase is .Open | .Settings | .Shooting | .Swallowing | .Spitting { sh.every("frame", std.time.millis(16), .Frame) }
     if s.music.playing && s.phase is .Idle { sh.every("beat", std.time.millis(130), .Beat) }
     if !(s.phase is .Idle) || !s.items.is_empty() || s.now.secs < s.flash_until { sh.every("tick", std.time.millis(1000), .Tick) }
 }

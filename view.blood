@@ -14,6 +14,9 @@ const R_TRAY: f32 = 13.0
 const R_KEYCAP: f32 = 5.0
 
 const PAD_X: f32 = 16.0
+/// The settings card keeps the open panel's footprint so the pointer stays inside it.
+const SETTINGS_H: f32 = 242.0
+const APP_VERSION: str = "0.3.0"
 const PI: f32 = 3.1415927
 const TAU: f32 = 6.2831855
 
@@ -54,6 +57,7 @@ pub fn shape_size(s: State) -> ui.Size {
         .Idle => ui.Size { w: if has_ears(s) { g.notch_w + 2.0 * EAR } else { g.notch_w }, h: g.notch_h }
         .Shooting | .Swallowing | .Spitting => ui.Size { w: g.notch_w + 2.0 * EAR + 20.0, h: g.notch_h + 14.0 }
         .Open => ui.Size { w: PANEL_W, h: g.notch_h + open_h(s) }
+        .Settings => ui.Size { w: PANEL_W, h: g.notch_h + SETTINGS_H }
         .Picking => ui.Size { w: PANEL_W, h: g.notch_h + 198.0 }
         .PickingApp => ui.Size { w: PANEL_W, h: g.notch_h + 198.0 }
         .Notice => ui.Size { w: 416.0, h: g.notch_h + notice_h(s.notice) }
@@ -78,12 +82,13 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.col("stage", ui.Box { align: .Center }) { mut v =>
         v.stack("shape", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: shape }) { mut v =>
             if !(s.phase is .Idle) {
-                draw_rim(w, h, round, s.phase is .Open, mut v)
+                draw_rim(w, h, round, s.phase is .Open | .Settings, mut v)
             }
             match s.phase {
                 .Idle => draw_ears(s, w, mut v)
                 .Shooting | .Swallowing | .Spitting => draw_glow(s, w, h, mut v)
                 .Open => draw_orbit(s, w, mut v)
+                .Settings => draw_settings(s, w, mut v)
                 .Picking => draw_times(s, mut v)
                 .PickingApp => draw_apps(s, mut v)
                 .Notice => draw_notice(s, mut v)
@@ -381,15 +386,12 @@ priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
         }
     }
 
-    // Control dock: focus presets, swallow-all, login toggle, quit.
-    let login_icon = if s.login { "checkmark.circle.fill" } else { "checkmark.circle" }
-    let login_label = if s.login { "Starts at login" } else { "Start at login" }
-    let login_tone: u8 = if s.login { 1u8 } else { 0u8 }
+    // Control dock: focus presets, swallow-all, settings, quit.
     v.row("controls", ui.Box { w: .Fixed { pt: w }, justify: .Center, align: .Center, gap: 4.5, pad: ui.Insets { top: nh + 196.0 } }) { mut v =>
         pill("f25", "timer", "Focus 25", 0u8, Msg.Focus { minutes: 25 }, mut v)
         pill("f50", "timer", "Focus 50", 0u8, Msg.Focus { minutes: 50 }, mut v)
         pill("crunch", "arrow.down.circle.fill", "Swallow all", 1u8, Msg.Crunch, mut v)
-        pill("login", login_icon, login_label, login_tone, Msg.Login, mut v)
+        pill("gear", "gearshape.fill", "Settings", 0u8, Msg.Settings, mut v)
         pill("quit", "power", "Quit", 2u8, Msg.Quit, mut v)
     }
 
@@ -644,6 +646,82 @@ priv fn paint_front_sheen(mut c: ui.canvas.Ctx, cx: f32, cy: f32, spin: f32) {
         c.tri(p_in1, p_mid0, p_mid1, edge0, mid0, mid1, 0u32)
         c.tri(p_mid0, p_out0, p_mid1, mid0, edge0, mid1, 0u32)
         c.tri(p_mid1, p_out0, p_out1, mid1, edge0, edge0, 0u32)
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+/// The settings card: the gear in the open panel leads here. Esc, "Done" or leaving closes it.
+priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
+    let title = v.style(ui.Style { color: .Some(ink_hi()), font: font(13.0, ui.FACE_SEMIBOLD) })
+    let quiet = v.style(ui.Style { color: .Some(surf(0.42)), font: font(10.5, ui.FACE_REGULAR) })
+    let divider = v.style(ui.Style { bg: .Some(surf(0.085)) })
+    let badge_st = v.style(ui.Style {
+        bg: .Some(amber_surf(0.16))
+        border_w: 0.75
+        border: .Some(amber_surf(0.36))
+        corners: ui.CornerShape.Squircle
+        radius: 7.0
+    })
+    let done_box = v.style(ui.Style {
+        bg: .Some(surf(0.06))
+        hover_bg: .Some(surf(0.14))
+        pressed_bg: .Some(amber_surf(0.26))
+        border_w: 0.75
+        border: .Some(surf(0.10))
+        hover_border: .Some(surf(0.24))
+        corners: ui.CornerShape.Capsule
+    })
+    let done_lbl = v.style(ui.Style {
+        color: .Some(ink_lo())
+        hover_color: .Some(ink_hi())
+        font: font(10.5, ui.FACE_MEDIUM)
+        text_trim: ui.TextTrim.Cap
+        inherit_hover: true
+    })
+    let card_st = v.style(ui.Style {
+        bg: .Some(surf(0.045))
+        hover_bg: .Some(surf(0.08))
+        pressed_bg: .Some(surf(0.10))
+        border_w: 0.75
+        border: .Some(surf(0.10))
+        hover_border: .Some(amber_surf(0.40))
+        corners: ui.CornerShape.Squircle
+        radius: R_CARD
+    })
+    let row_title = v.style(ui.Style { color: .Some(surf(0.92)), font: font(12.5, ui.FACE_MEDIUM) })
+    let row_sub = v.style(ui.Style { color: .Some(surf(0.50)), font: font(10.5, ui.FACE_REGULAR) })
+    let state_lbl = v.style(ui.Style { color: .Some(if s.login { ember_hot(0.96) } else { surf(0.46) }), font: font(11.0, ui.FACE_MEDIUM) })
+
+    v.col("settings", ui.Box { w: .Fixed { pt: w }, gap: 10.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 48.0 } }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.row("gb", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: badge_st }) { mut v =>
+                v.icon("gi", "gearshape.fill", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.Color { color: ember(0.98) } })
+            }
+            v.text_box("st", "Settings", .Fill, .Hug, title)
+            v.row("done", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets { left: 10.0, right: 10.0 }, style: done_box }) { mut v =>
+                v.on_click(Msg.Back)
+                v.text("dl", "Done  esc", done_lbl)
+            }
+        }
+        v.spacer_styled("div", .Fill, .Fixed { pt: 1.0 }, divider)
+        v.row("login_row", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 0.0), style: card_st }) { mut v =>
+            v.on_click(Msg.Login)
+            v.col("lt", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("t", "Start at login", row_title)
+                v.text("s", "Open BloodyNotch when you log in.", row_sub)
+            }
+            v.text("on", if s.login { "On" } else { "Off" }, state_lbl)
+            let knob = v.spring("sw_knob", if s.login { 1.0 } else { 0.0 }, motion.SWIFT)
+            v.canvas_static("sw", ui.Size { w: 40.0, h: 24.0 }) { mut c =>
+                let track_ink = ui.Color.mix_srgb(surf(0.16), ember(0.82), knob)
+                c.line(ui.canvas.Pt.new(12.0, 12.0), ui.canvas.Pt.new(28.0, 12.0), ui.canvas.StrokeStyle { width: 24.0, ink: track_ink, caps: ui.CAP_ROUND })
+                c.arc(ui.canvas.Pt.new(12.0 + 16.0 * knob, 12.0), 8.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 16.0, ink: ink(0.96) })
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("ver", "BloodyNotch ${APP_VERSION} · github.com/kpostaagasi/bloodynotch", quiet)
+        }
     }
 }
 

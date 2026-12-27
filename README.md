@@ -36,7 +36,9 @@ Requires macOS 15 or later on Apple silicon.
 Or with Homebrew:
 
 ```sh
-brew install --cask kpostaagasi/tap/bloodynotch
+brew tap kpostaagasi/tap
+brew trust kpostaagasi/tap      # Homebrew asks once for third-party taps
+brew install --cask bloodynotch
 ```
 
 ## Using it

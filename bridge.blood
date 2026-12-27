@@ -4,6 +4,7 @@ namespace bloodynotch
 /// What the app asks of the Mac. Tests answer it from memory.
 pub service Mac {
     fn start() -> i32
+    fn hotkeys(preset: u64) -> u64
     fn next_event(mut out: [u8]) -> u64
     fn geometry(mut out: [f32])
     fn place_panel()
@@ -34,6 +35,7 @@ pub service Mac {
 /// The C functions behind `Mac.Live`.
 pub extern service Bridge {
     fn start() -> i32 = "nt_start"
+    fn hotkeys(preset: u64) -> u64 = "nt_hotkeys"
     fn next_event(mut out: [u8]) -> u64 = "nt_next_event"
     fn geometry(mut out: [f32]) = "nt_geometry"
     fn place_panel() = "nt_place_panel"
@@ -63,6 +65,7 @@ pub extern service Bridge {
 
 pub layer Mac.Live: Mac needs { Bridge } {
     fn start() -> i32 { Bridge.start() }
+    fn hotkeys(preset: u64) -> u64 { Bridge.hotkeys(preset) }
     fn next_event(mut out: [u8]) -> u64 { Bridge.next_event(mut out) }
     fn geometry(mut out: [f32]) { Bridge.geometry(mut out) }
     fn place_panel() { Bridge.place_panel() }

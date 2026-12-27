@@ -21,7 +21,11 @@ Written in [Blood](https://github.com/anomalyco/blood) with a small Objective-C 
 | **Quit safely** | Quitting gives every window back. If the app crashes, the list is on disk and the windows return after a restart. |
 | **When music plays** | The notch turns into four pulsing bars and a ♪. Open it for the track and ⏮ ⏯ ⏭ (Music and Spotify). |
 | **Plug in the charger** | The notch flashes the charge for a few seconds, and warns you at 20% on battery. |
-| **Start at login** | A toggle in **Settings** — the gear button in the open panel. |
+| **Start at login** | A toggle in **Settings › General** — the gear button in the open panel. |
+| **Choose your shortcut** | Settings › Shortcuts cycles the swallow shortcut between ⌃⌥K, ⌃⌥H, ⌃⌥Space and ⌥⌘K; Shift + it still swallows everything. |
+| **Ignore list** | Settings › Ignored leaves chosen apps' windows alone. Add an app from your recent apps; click × to remove it. |
+| **Every display** | The notch follows the pointer to whichever screen you are working on. On a screen without a notch it becomes a slim pill at the top centre. |
+| **First run** | Three short welcome cards explain the shortcut and check the two permissions. |
 
 ## Install
 
@@ -51,7 +55,7 @@ brew install --cask bloodynotch
 | `Esc` | Give the window straight back |
 | Hover the notch | Show what is inside the hole (planets) and the controls |
 | Click a planet | Bring that window back now |
-| Settings (gear button) | Start at login and the version. Esc or "Done" closes it |
+| Settings (gear button) | **General** (start at login, now playing, battery alerts) · **Shortcuts** · **Ignored**. Esc or "Done" closes it |
 
 The panel that opens after a swallow stays up for 30 seconds. Let it time out and the window simply waits in the hole until you click it.
 
@@ -70,7 +74,7 @@ blood test             # 23 tests, no windows are touched
 
 Blood does the thinking and the drawing; `native/bridge.m` does the macOS.
 
-- **State and timing** (`main.blood`, `items.blood`) — one state record, one `update` per message, persisted to `~/Library/Application Support/BloodyNotch/items.json`. A swallowed window is written to disk at the first visible frame of the animation, so a crash can never lose it.
+- **State and timing** (`main.blood`, `items.blood`) — one state record, one `update` per message, persisted to `~/Library/Application Support/BloodyNotch/items.json`; preferences live beside it in `settings.json`. A swallowed window is written to disk at the first visible frame of the animation, so a crash can never lose it.
 - **The fall** (`warp.blood`) — the window is cut into a 33 × 25 grid. Each point is pulled toward the notch with a gravity ease and a twist; near points leave first so the surface stretches instead of shrinking.
 - **The look** (`view.blood`) — the notch, the accretion disc, the orbits, the picker and the equaliser are drawn in `ui` canvases. Idle CPU is 0% and no timers run unless something is moving or playing.
 - **The bridge** (`bridge.blood`, `native/bridge.m`) — Accessibility for finding, hiding and replacing windows, ScreenCaptureKit for the snapshot, a Metal shader for the 48-frame playback on a transparent overlay, Carbon hotkeys, `NSDistributedNotificationCenter` for the music players, IOKit for the battery, `SMAppService` for login.
@@ -97,7 +101,6 @@ Blood does the thinking and the drawing; `native/bridge.m` does the macOS.
 - **File shelf** — drop a file into the notch and drag it back out later.
 - **Return when a command finishes** — `git push && pytest` in a swallowed terminal brings the window back when it exits.
 - **Return when you get back** — come back at a chosen Wi-Fi network.
-- **Ignore list and custom shortcuts**.
 
 Issues and pull requests are welcome. If you found a bug, tell me which app and window it happened with.
 

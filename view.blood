@@ -15,8 +15,9 @@ const R_KEYCAP: f32 = 5.0
 
 const PAD_X: f32 = 16.0
 /// The settings card keeps the open panel's footprint so the pointer stays inside it.
-const SETTINGS_H: f32 = 242.0
-const APP_VERSION: str = "0.3.0"
+const SETTINGS_H: f32 = 308.0
+const ONBOARD_H: f32 = 204.0
+const APP_VERSION: str = "0.3.1"
 const PI: f32 = 3.1415927
 const TAU: f32 = 6.2831855
 
@@ -58,6 +59,7 @@ pub fn shape_size(s: State) -> ui.Size {
         .Shooting | .Swallowing | .Spitting => ui.Size { w: g.notch_w + 2.0 * EAR + 20.0, h: g.notch_h + 14.0 }
         .Open => ui.Size { w: PANEL_W, h: g.notch_h + open_h(s) }
         .Settings => ui.Size { w: PANEL_W, h: g.notch_h + SETTINGS_H }
+        .Onboarding => ui.Size { w: PANEL_W, h: g.notch_h + ONBOARD_H }
         .Picking => ui.Size { w: PANEL_W, h: g.notch_h + 198.0 }
         .PickingApp => ui.Size { w: PANEL_W, h: g.notch_h + 198.0 }
         .Notice => ui.Size { w: 416.0, h: g.notch_h + notice_h(s.notice) }
@@ -65,7 +67,7 @@ pub fn shape_size(s: State) -> ui.Size {
 }
 
 /// Size of the transparent window every shape fits in.
-pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 20.0, h: g.notch_h + 300.0 } }
+pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 20.0, h: g.notch_h + 320.0 } }
 
 // ---------------------------------------------------------------- root
 
@@ -82,13 +84,14 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.col("stage", ui.Box { align: .Center }) { mut v =>
         v.stack("shape", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: shape }) { mut v =>
             if !(s.phase is .Idle) {
-                draw_rim(w, h, round, s.phase is .Open | .Settings, mut v)
+                draw_rim(w, h, round, s.phase is .Open | .Settings | .Onboarding, mut v)
             }
             match s.phase {
                 .Idle => draw_ears(s, w, mut v)
                 .Shooting | .Swallowing | .Spitting => draw_glow(s, w, h, mut v)
                 .Open => draw_orbit(s, w, mut v)
                 .Settings => draw_settings(s, w, mut v)
+                .Onboarding => draw_onboarding(s, w, mut v)
                 .Picking => draw_times(s, mut v)
                 .PickingApp => draw_apps(s, mut v)
                 .Notice => draw_notice(s, mut v)
@@ -281,7 +284,9 @@ priv fn pill(key: str, icon: str, label: str, tone: u8, move msg: Msg, mut v: ui
     v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 27.0 }, gap: 4.5, align: .Center, justify: .Center, pad: ui.Insets.xy(8.25, 0.0), style: box_st }) { mut v =>
         v.on_click(move msg)
         v.icon_styled("i", icon, ui.Size { w: 10.5, h: 10.5 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, ic_st)
-        v.text("l", label, lbl_st)
+        if !label.is_empty() {
+            v.text("l", label, lbl_st)
+        }
     }
 }
 
@@ -386,13 +391,15 @@ priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
         }
     }
 
-    // Control dock: focus presets, swallow-all, settings, quit.
+    // Control dock: focus presets, swallow-all, settings; quit sits apart at the right edge.
     v.row("controls", ui.Box { w: .Fixed { pt: w }, justify: .Center, align: .Center, gap: 4.5, pad: ui.Insets { top: nh + 196.0 } }) { mut v =>
         pill("f25", "timer", "Focus 25", 0u8, Msg.Focus { minutes: 25 }, mut v)
         pill("f50", "timer", "Focus 50", 0u8, Msg.Focus { minutes: 50 }, mut v)
         pill("crunch", "arrow.down.circle.fill", "Swallow all", 1u8, Msg.Crunch, mut v)
         pill("gear", "gearshape.fill", "Settings", 0u8, Msg.Settings, mut v)
-        pill("quit", "power", "Quit", 2u8, Msg.Quit, mut v)
+    }
+    v.row("quit_dock", ui.Box { w: .Fixed { pt: w }, justify: .End, align: .Center, pad: ui.Insets { right: PAD_X, top: nh + 196.0 } }) { mut v =>
+        pill("quit", "power", "", 2u8, Msg.Quit, mut v)
     }
 
     if s.music.playing {
@@ -651,11 +658,69 @@ priv fn paint_front_sheen(mut c: ui.canvas.Ctx, cx: f32, cy: f32, spin: f32) {
 
 // ---------------------------------------------------------------- settings
 
-/// The settings card: the gear in the open panel leads here. Esc, "Done" or leaving closes it.
+/// Capsule switch; the knob slides with a spring.
+priv fn switch_ctl(key: str, on: bool, mut v: ui.View<Msg>) {
+    let knob = v.spring("swk_${key}", if on { 1.0 } else { 0.0 }, motion.SWIFT)
+    v.canvas_static("sw_${key}", ui.Size { w: 40.0, h: 24.0 }) { mut c =>
+        let track_ink = ui.Color.mix_srgb(surf(0.16), ember(0.82), knob)
+        c.line(ui.canvas.Pt.new(12.0, 12.0), ui.canvas.Pt.new(28.0, 12.0), ui.canvas.StrokeStyle { width: 24.0, ink: track_ink, caps: ui.CAP_ROUND })
+        c.arc(ui.canvas.Pt.new(12.0 + 16.0 * knob, 12.0), 8.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 16.0, ink: ink(0.96) })
+    }
+}
+
+/// One settings row with a switch on the right; clicking anywhere on it flips the preference.
+priv fn toggle_row(key: str, label: str, sub: str, on: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(surf(0.045))
+        hover_bg: .Some(surf(0.08))
+        pressed_bg: .Some(surf(0.10))
+        border_w: 0.75
+        border: .Some(surf(0.10))
+        hover_border: .Some(amber_surf(0.40))
+        corners: ui.CornerShape.Squircle
+        radius: R_CARD
+    })
+    let t = v.style(ui.Style { color: .Some(surf(0.92)), font: font(12.0, ui.FACE_MEDIUM) })
+    let u = v.style(ui.Style { color: .Some(surf(0.48)), font: font(10.0, ui.FACE_REGULAR) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 10.0 }, style: card_st }) { mut v =>
+        v.on_click(move msg)
+        v.col("c", ui.Box { w: .Fill, gap: 1.5 }) { mut v =>
+            v.text("t", label, t)
+            v.text("s", sub, u)
+        }
+        switch_ctl(key, on, mut v)
+    }
+}
+
+/// One of the three settings tabs.
+priv fn tab_btn(key: str, label: str, idx: u64, active: u64, mut v: ui.View<Msg>) {
+    let on = idx == active
+    let box = v.style(ui.Style {
+        bg: .Some(if on { amber_surf(0.18) } else { surf(0.055) })
+        hover_bg: .Some(if on { amber_surf(0.26) } else { surf(0.11) })
+        pressed_bg: .Some(amber_surf(0.30))
+        border_w: 0.75
+        border: .Some(if on { amber_surf(0.48) } else { surf(0.08) })
+        hover_border: .Some(if on { amber_surf(0.62) } else { surf(0.20) })
+        corners: ui.CornerShape.Capsule
+    })
+    let lbl = v.style(ui.Style {
+        color: .Some(if on { ember_hot(0.98) } else { ink_lo() })
+        hover_color: .Some(if on { ink(1.0) } else { ink_hi() })
+        font: font(11.0, ui.FACE_MEDIUM)
+        text_trim: ui.TextTrim.Cap
+        inherit_hover: true
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: box }) { mut v =>
+        v.on_click(Msg.SetTab { n: idx })
+        v.text("l", label, lbl)
+    }
+}
+
+/// The settings card: General, Shortcuts, Ignored. Esc, "Done" or leaving closes it.
 priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
     let title = v.style(ui.Style { color: .Some(ink_hi()), font: font(13.0, ui.FACE_SEMIBOLD) })
     let quiet = v.style(ui.Style { color: .Some(surf(0.42)), font: font(10.5, ui.FACE_REGULAR) })
-    let divider = v.style(ui.Style { bg: .Some(surf(0.085)) })
     let badge_st = v.style(ui.Style {
         bg: .Some(amber_surf(0.16))
         border_w: 0.75
@@ -691,9 +756,47 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
     })
     let row_title = v.style(ui.Style { color: .Some(surf(0.92)), font: font(12.5, ui.FACE_MEDIUM) })
     let row_sub = v.style(ui.Style { color: .Some(surf(0.50)), font: font(10.5, ui.FACE_REGULAR) })
-    let state_lbl = v.style(ui.Style { color: .Some(if s.login { ember_hot(0.96) } else { surf(0.46) }), font: font(11.0, ui.FACE_MEDIUM) })
+    let keycap_st = v.style(ui.Style {
+        bg: .Some(surf(0.10))
+        border_w: 0.75
+        border: .Some(amber_surf(0.36))
+        corners: ui.CornerShape.Capsule
+    })
+    let keycap_lbl = v.style(ui.Style { color: .Some(ember_hot(0.98)), font: font(11.5, ui.FACE_SEMIBOLD) })
+    let x_box = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(danger_surf(0.18))
+        pressed_bg: .Some(danger_surf(0.30))
+        corners: ui.CornerShape.Circle
+    })
+    let x_ic = v.style(ui.Style {
+        color: .Some(surf(0.55))
+        hover_color: .Some(ui.Color.srgb(255u8, 150u8, 140u8, 1.0))
+        inherit_hover: true
+    })
+    let add_box = v.style(ui.Style {
+        bg: .Some(surf(0.06))
+        hover_bg: .Some(surf(0.13))
+        pressed_bg: .Some(amber_surf(0.24))
+        border_w: 0.75
+        border: .Some(surf(0.10))
+        hover_border: .Some(amber_surf(0.42))
+        corners: ui.CornerShape.Capsule
+    })
+    let add_ic = v.style(ui.Style {
+        color: .Some(ember(0.95))
+        hover_color: .Some(ink(1.0))
+        inherit_hover: true
+    })
+    let add_lbl = v.style(ui.Style {
+        color: .Some(ink_lo())
+        hover_color: .Some(ink_hi())
+        font: font(11.0, ui.FACE_MEDIUM)
+        text_trim: ui.TextTrim.Cap
+        inherit_hover: true
+    })
 
-    v.col("settings", ui.Box { w: .Fixed { pt: w }, gap: 10.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 48.0 } }) { mut v =>
+    v.col("settings", ui.Box { w: .Fixed { pt: w }, gap: 8.0, pad: ui.Insets { left: 18.0, right: 18.0, top: s.geo.notch_h + 14.0 } }) { mut v =>
         v.row("head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             v.row("gb", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: badge_st }) { mut v =>
                 v.icon("gi", "gearshape.fill", ui.Size { w: 12.0, h: 12.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.Color { color: ember(0.98) } })
@@ -704,28 +807,157 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
                 v.text("dl", "Done  esc", done_lbl)
             }
         }
-        v.spacer_styled("div", .Fill, .Fixed { pt: 1.0 }, divider)
-        v.row("login_row", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, align: .Center, gap: 10.0, pad: ui.Insets.xy(14.0, 0.0), style: card_st }) { mut v =>
-            v.on_click(Msg.Login)
-            v.col("lt", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                v.text("t", "Start at login", row_title)
-                v.text("s", "Open BloodyNotch when you log in.", row_sub)
+        v.row("tabs", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            tab_btn("t0", "General", 0u64, s.stab, mut v)
+            tab_btn("t1", "Shortcuts", 1u64, s.stab, mut v)
+            tab_btn("t2", "Ignored", 2u64, s.stab, mut v)
+        }
+        if s.stab == 0 {
+            v.col("general", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                toggle_row("login", "Start at login", "Open BloodyNotch when you sign in.", s.login, Msg.Login, mut v)
+                toggle_row("music", "Now playing", "Show the track and controls in the notch.", s.settings.music, Msg.Flip { which: 0 }, mut v)
+                toggle_row("batt", "Battery alerts", "Flash the charge when plugged in or running low.", s.settings.battery, Msg.Flip { which: 1 }, mut v)
             }
-            v.text("on", if s.login { "On" } else { "Off" }, state_lbl)
-            let knob = v.spring("sw_knob", if s.login { 1.0 } else { 0.0 }, motion.SWIFT)
-            v.canvas_static("sw", ui.Size { w: 40.0, h: 24.0 }) { mut c =>
-                let track_ink = ui.Color.mix_srgb(surf(0.16), ember(0.82), knob)
-                c.line(ui.canvas.Pt.new(12.0, 12.0), ui.canvas.Pt.new(28.0, 12.0), ui.canvas.StrokeStyle { width: 24.0, ink: track_ink, caps: ui.CAP_ROUND })
-                c.arc(ui.canvas.Pt.new(12.0 + 16.0 * knob, 12.0), 8.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 16.0, ink: ink(0.96) })
+        } else if s.stab == 1 {
+            v.col("shortcuts", ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                v.row("hk_card", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, align: .Center, gap: 10.0, pad: ui.Insets { left: 14.0, right: 12.0 }, style: card_st }) { mut v =>
+                    v.on_click(Msg.CycleHotkey)
+                    v.col("hc", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("t", "Swallow a window", row_title)
+                        v.text("s", "Click to try the next shortcut.", row_sub)
+                    }
+                    v.row("cap", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(9.0, 0.0), style: keycap_st }) { mut v =>
+                        v.text("k", hotkey_name(s.settings.hotkey), keycap_lbl)
+                    }
+                }
+                v.text_box("hint", "Shift + the shortcut swallows every window.", .Fill, .Hug, quiet)
+            }
+        } else {
+            v.col("ignored", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                let count = s.settings.ignore.len()
+                if count == 0 {
+                    v.text_box("none", "No ignored apps yet. Windows from apps on this list are never swallowed.", .Fill, .Hug, row_sub)
+                } else {
+                    if count > 3 { v.text("more", "Showing 3 of ${count}. Remove one to see the rest.", quiet) }
+                    let shown = if count > 3 { 3u64 } else { count }
+                    for i in 0..shown {
+                        let g = s.settings.ignore[i]
+                        v.row("ig${i}", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0, pad: ui.Insets { left: 12.0, right: 6.0 }, style: card_st }) { mut v =>
+                            v.text_box("n", g.app, .Fill, .Hug, row_title)
+                            v.row("x", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: x_box }) { mut v =>
+                                v.on_click(Msg.Unignore { n: i })
+                                v.icon_styled("xi", "xmark", ui.Size { w: 9.0, h: 9.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, x_ic)
+                            }
+                        }
+                    }
+                }
+                v.row("addw", ui.Box { w: .Fill, justify: .End, align: .Center, pad: ui.Insets { top: 4.0 } }) { mut v =>
+                    v.row("add", ui.Box { w: .Hug, h: .Fixed { pt: 30.0 }, align: .Center, gap: 5.0, pad: ui.Insets.xy(12.0, 0.0), style: add_box }) { mut v =>
+                        v.on_click(Msg.AddIgnore)
+                        v.icon_styled("ai", "plus.circle.fill", ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, add_ic)
+                        v.text("al", "Add app", add_lbl)
+                    }
+                }
             }
         }
-        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .Center, pad: ui.Insets { top: 2.0 } }) { mut v =>
             v.text("ver", "BloodyNotch ${APP_VERSION} · github.com/kpostaagasi/bloodynotch", quiet)
         }
     }
 }
 
-// ---------------------------------------------------------------- pickers
+// ---------------------------------------------------------------- onboarding
+
+/// Three short welcome cards on the first run.
+priv fn draw_onboarding(s: State, w: f32, mut v: ui.View<Msg>) {
+    let title = v.style(ui.Style { color: .Some(ink_hi()), font: font(15.0, ui.FACE_SEMIBOLD) })
+    let body = v.style(ui.Style { color: .Some(surf(0.70)), font: font(11.5, ui.FACE_REGULAR) })
+    let ok_lbl = v.style(ui.Style { color: .Some(ember(0.92)), font: font(11.0, ui.FACE_MEDIUM) })
+    let need_lbl = v.style(ui.Style { color: .Some(ember_hot(0.98)), font: font(11.0, ui.FACE_MEDIUM) })
+    let ghost_box = v.style(ui.Style {
+        bg: .Some(surf(0.06))
+        hover_bg: .Some(surf(0.13))
+        pressed_bg: .Some(surf(0.18))
+        border_w: 0.75
+        border: .Some(surf(0.10))
+        hover_border: .Some(surf(0.24))
+        corners: ui.CornerShape.Capsule
+    })
+    let ghost_lbl = v.style(ui.Style {
+        color: .Some(ink_lo())
+        hover_color: .Some(ink_hi())
+        font: font(11.0, ui.FACE_MEDIUM)
+        text_trim: ui.TextTrim.Cap
+        inherit_hover: true
+    })
+    let go_box = v.style(ui.Style {
+        bg: .Some(amber_surf(0.18))
+        hover_bg: .Some(amber_surf(0.30))
+        pressed_bg: .Some(amber_surf(0.42))
+        border_w: 0.75
+        border: .Some(amber_surf(0.45))
+        hover_border: .Some(amber_surf(0.72))
+        corners: ui.CornerShape.Capsule
+    })
+    let go_lbl = v.style(ui.Style {
+        color: .Some(ember_hot(0.98))
+        hover_color: .Some(ink(1.0))
+        font: font(11.0, ui.FACE_SEMIBOLD)
+        text_trim: ui.TextTrim.Cap
+        inherit_hover: true
+    })
+
+    v.col("onb", ui.Box { w: .Fixed { pt: w }, gap: 8.0, pad: ui.Insets { left: 22.0, right: 22.0, top: s.geo.notch_h + 14.0 } }) { mut v =>
+        v.row("dots", ui.Box { w: .Fill, gap: 5.0, align: .Center }) { mut v =>
+            for i in 0..3u64 {
+                let on = i == s.step
+                let dw = v.spring("dot${i}", if on { 16.0 } else { 5.0 }, motion.SWIFT)
+                let dot = v.style(ui.Style { bg: .Some(if on { ember(0.95) } else { surf(0.22) }), corners: ui.CornerShape.Capsule })
+                v.spacer_styled("d${i}", .Fixed { pt: dw }, .Fixed { pt: 5.0 }, dot)
+            }
+        }
+        if s.step == 0 {
+            v.text("h", "The notch is a black hole", title)
+            v.text_box("b", "Press ⌃⌥K over a window to pull it into the notch. It comes back when you choose — or when an app opens. Hover the notch to see what is inside.", .Fill, .Hug, body)
+        } else if s.step == 1 {
+            v.text("h", "Two small permissions", title)
+            v.text_box("b", "Accessibility lets BloodyNotch put windows away. Screen Recording lets it draw the window slipping into the hole.", .Fill, .Hug, body)
+            v.col("perms", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                v.row("p1", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("l1", "Accessibility", .Fill, .Hug, body)
+                    v.text("s1", if s.perms & 1 == 1 { "Ready" } else { "Needed" }, if s.perms & 1 == 1 { ok_lbl } else { need_lbl })
+                }
+                v.row("p2", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    v.text_box("l2", "Screen Recording", .Fill, .Hug, body)
+                    v.text("s2", if s.perms & 2 == 2 { "Ready" } else { "Needed" }, if s.perms & 2 == 2 { ok_lbl } else { need_lbl })
+                }
+            }
+        } else {
+            v.text("h", "Make it yours", title)
+            v.text_box("b", "Settings holds your shortcut, the ignore list and what the notch shows. Focus 25 pulls everything in until the timer rings.", .Fill, .Hug, body)
+        }
+        v.row("obtns", ui.Box { w: .Fill, justify: .End, align: .Center, gap: 6.0, pad: ui.Insets { top: 4.0 } }) { mut v =>
+            if s.step < 2 {
+                v.row("skip", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: ghost_box }) { mut v =>
+                    v.on_click(Msg.Finish)
+                    v.text("sl", "Skip", ghost_lbl)
+                }
+            }
+            if s.step == 1 && s.perms != 3 {
+                v.row("grant", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(12.0, 0.0), style: ghost_box }) { mut v =>
+                    v.on_click(Msg.Grant)
+                    v.text("gl", "Open Settings", ghost_lbl)
+                }
+            }
+            v.row("go", ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(14.0, 0.0), style: go_box }) { mut v =>
+                v.on_click(Msg.Next)
+                v.text("gt", if s.step < 2 { "Next" } else { "Start using it" }, go_lbl)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pickers// ---------------------------------------------------------------- pickers
 
 /// How many windows the current batch holds.
 pub fn batch_len(s: State) -> u64 {
@@ -867,7 +1099,8 @@ priv fn draw_times(s: State, mut v: ui.View<Msg>) {
 priv fn draw_apps(s: State, mut v: ui.View<Msg>) {
     let div = v.style(ui.Style { bg: .Some(surf(0.085)) })
     v.col("apps", ui.Box { gap: 8.0, pad: ui.Insets { left: PAD_X, right: PAD_X, top: s.geo.notch_h + 12.0 } }) { mut v =>
-        draw_head(s, "Bring it back when this app opens:", mut v)
+        let q = if s.picking_ignore { "Never swallow windows from…" } else { "Bring it back when this app opens:" }
+        draw_head(s, q, mut v)
         v.spacer_styled("div", .Fill, .Fixed { pt: 1.0 }, div)
         for r in 0..3u64 {
             v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
@@ -891,6 +1124,7 @@ priv fn notice_symbol(n: Notice) -> str {
         .Refused => "lock.fill"
         .KeyTaken => "command"
         .LoginFailed => "exclamationmark.triangle.fill"
+        .Ignored => "hand.raised.slash"
     }
 }
 
@@ -955,7 +1189,8 @@ pub fn notice_text(n: Notice) -> (str, str, str) {
         .FullScreen => ("Full-screen windows can't be swallowed", "Leave full screen first, then press ⌃⌥K.", "")
         .NoWindow => ("Nothing to swallow", "Bring a window to the front, then press ⌃⌥K.", "")
         .Refused => ("This window refused to go in", "Its app does not allow being minimized.", "")
-        .KeyTaken => ("⌃⌥K is taken by another app", "Free the shortcut, then reopen BloodyNotch.", "")
+        .KeyTaken => ("That shortcut is taken by another app", "Pick another one in Settings › Shortcuts.", "")
         .LoginFailed => ("Couldn't add BloodyNotch to login items", "Keep the app in Applications and try again.", "")
+        .Ignored => ("That app is on the ignore list", "BloodyNotch leaves its windows alone. Remove it in Settings › Ignored.", "")
     }
 }

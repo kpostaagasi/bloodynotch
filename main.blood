@@ -14,12 +14,14 @@ pub enum Phase {
     Open
     /// The gear opened the settings card.
     Settings
+    /// First run: three short welcome cards.
+    Onboarding
     Spitting
     Notice
 }
 
 @derive(Copy, Eq)
-pub enum Notice { Access, Screen, FullScreen, NoWindow, Refused, KeyTaken, LoginFailed }
+pub enum Notice { Access, Screen, FullScreen, NoWindow, Refused, KeyTaken, LoginFailed, Ignored }
 
 /// What the Mac's music players say they are playing.
 @derive(std.Json)
@@ -37,6 +39,24 @@ pub struct Power {
     pub pct: i64 = 0
     pub charging: bool = false
     pub plugged: bool = false
+}
+
+/// An app whose windows are never touched.
+@derive(std.Json)
+pub struct Ignored {
+    pub bundle: str = ""
+    pub app: str = ""
+}
+
+/// Preferences kept in settings.json.
+@derive(std.Json)
+pub struct Settings {
+    pub onboarded: bool = false
+    pub music: bool = true
+    pub battery: bool = true
+    /// Index into the bridge's swallow shortcut presets.
+    pub hotkey: u64 = 0
+    pub ignore: Vec<Ignored> = []
 }
 
 pub struct State {
@@ -73,6 +93,15 @@ pub struct State {
     pub flash_icon: str = ""
     pub flash_text: str = ""
     pub login: bool = false
+    pub settings: Settings = Settings {}
+    pub sfile: str = ""
+    /// Settings tab: 0 general, 1 shortcuts, 2 ignored.
+    pub stab: u64 = 0
+    /// Onboarding card: 0, 1, 2.
+    pub step: u64 = 0
+    pub picking_ignore: bool = false
+    /// Last permissions read, for the onboarding card.
+    pub perms: u64 = 0
 }
 
 @derive(Copy, Eq)
@@ -97,6 +126,20 @@ pub enum Msg {
     Settings
     /// Close the settings card and return to the panel.
     Back
+    /// Settings tab switch.
+    SetTab { n: u64 }
+    /// Flip a preference: 0 now playing, 1 battery alerts.
+    Flip { which: u64 }
+    /// Try the next swallow shortcut preset.
+    CycleHotkey
+    /// Forget an ignored app by index.
+    Unignore { n: u64 }
+    /// Pick an app to ignore.
+    AddIgnore
+    /// Next onboarding card, or finish.
+    Next
+    /// Leave onboarding early.
+    Finish
     Grant
     Quit
 }
@@ -114,6 +157,20 @@ pub fn focus_left(s: State) -> i64 {
     top - s.now.secs
 }
 
+/// Swallow shortcut presets; index matches the bridge's `hotkeys`.
+pub fn hotkey_names() -> Vec<str> { ["⌃⌥K", "⌃⌥H", "⌃⌥Space", "⌥⌘K"] }
+
+pub fn hotkey_name(idx: u64) -> str {
+    let names = hotkey_names()
+    if idx < names.len() { names[idx].clone() } else { names[0].clone() }
+}
+
+/// Whether windows from this bundle stay out of the hole.
+pub fn is_ignored(settings: Settings, bundle: str) -> bool {
+    for g in settings.ignore { if g.bundle == bundle { return true } }
+    false
+}
+
 /// Whether the notch shows ears beside it.
 pub fn has_ears(s: State) -> bool {
     !s.items.is_empty() || s.music.playing || s.now.secs < s.flash_until
@@ -127,6 +184,20 @@ priv fn save(s: State) needs { std.sys.Fs } {
 
 pub fn load(file: str) -> Vec<Item> needs { std.sys.Fs } {
     try { std.json.decode(std.sys.Fs.read_text(file)?)? } catch { _ => [] }
+}
+
+pub fn load_settings(file: str) -> Settings needs { std.sys.Fs } {
+    try { std.json.decode(std.sys.Fs.read_text(file)?)? } catch { _ => Settings {} }
+}
+
+priv fn save_settings(s: State) needs { std.sys.Fs } {
+    let _ = try std.sys.write_text(s.sfile, std.json.encode(s.settings))
+}
+
+pub fn add_ignored(mut s: State, bundle: str, app: str) needs { std.sys.Fs } {
+    if is_ignored(s.settings, bundle) { return }
+    s.settings.ignore.push(Ignored { bundle: bundle.clone(), app: app.clone() })
+    save_settings(s)
 }
 
 // ---------------------------------------------------------------- phases
@@ -144,8 +215,9 @@ priv fn read_now(mut s: State) needs { std.sys.Clock } {
 /// Enters `p` and moves the pointer-sensitive area along with the shape.
 priv fn enter(mut s: State, p: Phase) needs { Mac } {
     s.phase = p
+    s.perms = Mac.permissions()
     Mac.panel_clicks(if p is .Idle { 0 } else { 1 })
-    Mac.picker_keys(if p is .Picking | .PickingApp | .Settings { 1 } else { 0 })
+    Mac.picker_keys(if p is .Picking | .PickingApp | .Settings | .Onboarding { 1 } else { 0 })
     let z = shape_size(s)
     let slack: f32 = if p is .Idle { 0.0 } else { 10.0 }
     Mac.hot_area(s.geo.x + (s.geo.w - z.w) / 2.0 - slack, s.geo.y, z.w + 2.0 * slack, z.h + slack)
@@ -172,6 +244,7 @@ priv fn begin(mut s: State, all: bool, focus_min: i64) needs { Mac, std.sys.Fs }
         if win.error == "permission" { tell(mut s, .Access); return }
         if win.error == "fullscreen" { tell(mut s, .FullScreen); return }
         if !win.error.is_empty() { tell(mut s, .NoWindow); return }
+        if is_ignored(s.settings, win.bundle) { tell(mut s, .Ignored); return }
         if Mac.permissions() & 2 == 0 && !s.asked_screen {
             s.asked_screen = true
             tell(mut s, .Screen)
@@ -185,14 +258,19 @@ priv fn begin(mut s: State, all: bool, focus_min: i64) needs { Mac, std.sys.Fs }
         return
     }
     let wins: Vec<Win> = std.json.decode(all_windows()) ?? []
-    if wins.is_empty() { tell(mut s, .NoWindow); return }
+    // Windows from ignored apps are left where they are.
+    let kept: Vec<Win> = []
+    for i in 0..wins.len() {
+        if !is_ignored(s.settings, wins[i].bundle) { kept.push(wins[i].clone()) }
+    }
+    if kept.is_empty() { tell(mut s, .NoWindow); return }
     let id = s.batch_seq
     s.batch_seq += 1
     s.asks = focus_min
     let focus = focus_min > 0
-    s.cur = Item { win: wins[0].clone(), batch: id, focus }
+    s.cur = Item { win: kept[0].clone(), batch: id, focus }
     s.pending = []
-    for i in 1..wins.len() { s.pending.push(Item { win: wins[i].clone(), batch: id, focus }) }
+    for i in 1..kept.len() { s.pending.push(Item { win: kept[i].clone(), batch: id, focus }) }
     // Without a picture of the front window, or with so many that the animation would only
     // delay them, everything goes in at once.
     if Mac.permissions() & 2 == 0 || s.pending.len() >= 8 {
@@ -280,6 +358,15 @@ priv fn set_return(mut s: State, wid: u64, batch: u64, at: i64, bundle: str, app
 }
 
 priv fn pick(mut s: State, n: u64) needs { Mac, std.sys.Fs } {
+    // Picking an app for the ignore list instead of for a return.
+    if s.phase is .PickingApp && s.picking_ignore {
+        if n < 1 || n > s.apps.len() { return }
+        let a = s.apps[n - 1]
+        add_ignored(mut s, a.bundle, a.app)
+        s.picking_ignore = false
+        enter(mut s, .Settings)
+        return
+    }
     let wid = s.cur.win.wid
     let .Some(i) = index_of(s.items, wid) else { enter(mut s, .Idle); return }
     let batch = s.items[i].batch
@@ -350,6 +437,7 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
         }
     }
     else if e.starts_with("music:") {
+        if !s.settings.music { return }
         let m: Music = std.json.decode(e[6..]) ?? Music {}
         s.music = m
         if s.phase is .Idle { enter(mut s, .Idle) }
@@ -360,7 +448,7 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
         let seen = s.power_seen
         s.power = p.clone()
         s.power_seen = true
-        if seen {
+        if seen && s.settings.battery {
             if p.plugged && !was.plugged {
                 flash(mut s, "bolt.fill", "${p.pct}%")
             } else if p.present && !p.plugged && p.pct > 0 && p.pct <= 20 && was.pct > 20 {
@@ -419,8 +507,18 @@ priv fn played(mut s: State) needs { Mac, std.sys.Fs } {
     enter(mut s, .Picking)
 }
 
-priv fn cancel(mut s: State) needs { Mac } {
+priv fn finish_onboarding(mut s: State) needs { Mac, std.sys.Fs } {
+    if !s.settings.onboarded {
+        s.settings.onboarded = true
+        save_settings(s)
+    }
+    enter(mut s, .Idle)
+}
+
+priv fn cancel(mut s: State) needs { Mac, std.sys.Fs } {
+    if s.phase is .Onboarding { finish_onboarding(mut s); return }
     if s.phase is .Settings { enter(mut s, .Open); return }
+    if s.phase is .PickingApp && s.picking_ignore { s.picking_ignore = false; enter(mut s, .Settings); return }
     if !(s.phase is .Picking | .PickingApp) { return }
     wants_back(mut s, s.cur.win.wid)
     next_return(mut s)
@@ -438,9 +536,13 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, 
         }
         .Tick => {
             read_now(mut s)
+            if s.phase is .Onboarding { s.perms = Mac.permissions() }
             for it in s.items.clone() { if it.is_due(s.now) { wants_back(mut s, it.win.wid) } }
             // An unanswered picker leaves the window inside, to be called by hand.
-            if s.phase is .Picking | .PickingApp | .Notice && s.now.secs >= s.closes { enter(mut s, .Idle) }
+            if s.phase is .Picking | .PickingApp | .Notice && s.now.secs >= s.closes {
+                if s.phase is .PickingApp && s.picking_ignore { s.picking_ignore = false; enter(mut s, .Settings) }
+                else { enter(mut s, .Idle) }
+            }
             // A returning window takes the keyboard, so it waits for a pause in typing.
             if s.phase is .Idle | .Open && !s.queue.is_empty() && Mac.idle_seconds() > QUIET { next_return(mut s) }
             if s.phase is .Idle && s.flash_until > 0 && s.now.secs >= s.flash_until {
@@ -461,8 +563,56 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, 
         .Crunch => begin_all(mut s, 0),
         .Focus { minutes } => begin_all(mut s, minutes.to_i64()),
         .Media { cmd } => Mac.media(cmd),
-        .Settings => { if s.phase is .Open { enter(mut s, .Settings) } },
+        .Settings => { if s.phase is .Open { s.stab = 0; enter(mut s, .Settings) } },
         .Back => cancel(mut s),
+        .SetTab { n } => { if s.phase is .Settings && n < 3 { s.stab = n } },
+        .Flip { which } => {
+            if s.phase is .Settings {
+                if which == 0 {
+                    s.settings.music = !s.settings.music
+                    if !s.settings.music { s.music = Music {} }
+                } else if which == 1 {
+                    s.settings.battery = !s.settings.battery
+                    if !s.settings.battery { s.flash_until = 0 }
+                }
+                save_settings(s)
+            }
+        },
+        .CycleHotkey => {
+            if s.phase is .Settings {
+                let next = (s.settings.hotkey + 1) % 4
+                if Mac.hotkeys(next) == 1 {
+                    s.settings.hotkey = next
+                    save_settings(s)
+                } else {
+                    tell(mut s, .KeyTaken)
+                }
+            }
+        },
+        .Unignore { n } => {
+            if s.phase is .Settings && n < s.settings.ignore.len() {
+                let keep: Vec<Ignored> = []
+                for k in 0..s.settings.ignore.len() { if k != n { keep.push(s.settings.ignore[k].clone()) } }
+                s.settings.ignore = keep
+                save_settings(s)
+            }
+        },
+        .AddIgnore => {
+            if s.phase is .Settings {
+                s.apps = std.json.decode(recent_apps()) ?? []
+                if !s.apps.is_empty() {
+                    s.picking_ignore = true
+                    s.closes = s.now.secs + 30
+                    enter(mut s, .PickingApp)
+                }
+            }
+        },
+        .Next => {
+            if s.phase is .Onboarding {
+                if s.step < 2 { s.step += 1; enter(mut s, .Onboarding) } else { finish_onboarding(mut s) }
+            }
+        },
+        .Finish => { if s.phase is .Onboarding { finish_onboarding(mut s) } },
         .Login => {
             let on = if s.login { 0u64 } else { 1u64 }
             if Mac.login_at_start(on) == 1 {
@@ -472,6 +622,10 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, 
             }
         }
         .Grant => {
+            if s.phase is .Onboarding {
+                if Mac.permissions() & 1 == 0 { Mac.ask_permission(1) } else { Mac.ask_permission(2) }
+                return
+            }
             Mac.ask_permission(if s.notice is .Access { 1 } else { 2 })
             enter(mut s, .Idle)
         }
@@ -495,7 +649,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     sh.window_with(1u8, "BloodyNotch", ui.app.WindowSpec { kind: .OverlayHud { size: stage_size(s.geo) } })
     sh.on_quit(.Quit)
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
-    if s.phase is .Open | .Settings | .Shooting | .Swallowing | .Spitting { sh.every("frame", std.time.millis(16), .Frame) }
+    if s.phase is .Open | .Settings | .Onboarding | .Shooting | .Swallowing | .Spitting { sh.every("frame", std.time.millis(16), .Frame) }
     if s.music.playing && s.phase is .Idle { sh.every("beat", std.time.millis(130), .Beat) }
     if !(s.phase is .Idle) || !s.items.is_empty() || s.now.secs < s.flash_until { sh.every("tick", std.time.millis(1000), .Tick) }
 }
@@ -505,11 +659,13 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
         let home = std.sys.Env.var("HOME") ?? "/tmp"
         let dir = std.path.join(home, "Library/Application Support/BloodyNotch")
         let _ = try std.sys.Fs.make_dir_all(dir)
-        let s = State { file: std.path.join(dir, "items.json"), geo: read_geometry() }
+        let s = State { file: std.path.join(dir, "items.json"), sfile: std.path.join(dir, "settings.json"), geo: read_geometry() }
         s.items = load(s.file)
+        s.settings = load_settings(s.sfile)
         for it in s.items { let _ = Mac.find_window(it.win.wid, it.win.pid) }
         read_now(mut s)
         s.login = Mac.login_wanted() == 1
+        s.perms = Mac.permissions()
         let r = ui.app.Runner.open<u8, Msg>()
         defer r.close()
         let first = true
@@ -519,8 +675,18 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
                 Mac.place_panel()
                 Mac.panel_clicks(0)
                 s.fd = Mac.start()
+                if Mac.hotkeys(s.settings.hotkey) == 0 {
+                    if s.settings.hotkey != 0 {
+                        s.settings.hotkey = 0
+                        let _ = Mac.hotkeys(0)
+                        save_settings(s)
+                    } else {
+                        event(mut s, "nokey")
+                    }
+                }
                 let z = shape_size(s)
                 Mac.hot_area(s.geo.x + (s.geo.w - z.w) / 2.0, s.geo.y, z.w, z.h)
+                if !s.settings.onboarded { s.step = 0; enter(mut s, .Onboarding) }
                 r.wake_now()
             }
         }

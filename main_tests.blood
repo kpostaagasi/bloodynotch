@@ -13,6 +13,7 @@ priv fn excel() -> Win { Win { wid: 9, pid: 3, bundle: "com.microsoft.Excel", ap
 /// A Mac with three windows on screen, which obeys every request.
 priv layer CalmMac: Mac {
     fn start() -> i32 { 3 }
+    fn hotkeys(_preset: u64) -> u64 { 1 }
     fn next_event(mut _out: [u8]) -> u64 { 0 }
     fn geometry(mut _out: [f32]) {}
     fn place_panel() {}
@@ -46,7 +47,7 @@ priv layer CalmMac: Mac {
     fn login_wanted() -> u64 { 0 }
 }
 
-priv fn fresh() -> State { State { file: "/items.json", now: Now { secs: 1_798_372_800, offset: 10_800 } } }
+priv fn fresh() -> State { State { file: "/items.json", sfile: "/settings.json", now: Now { secs: 1_798_372_800, offset: 10_800 } } }
 
 /// Runs the shortcut up to the moment the picker is on screen.
 priv fn swallowed() -> State needs { Mac, std.sys.Fs } {
@@ -232,5 +233,65 @@ test "settings return to the panel on Esc and leave closes everything" {
         enter(mut s, .Settings)
         event(mut s, "leave")
         assert s.phase is .Idle
+    }
+}
+
+test "shortcut presets have names in every position" {
+    assert hotkey_name(0) == "⌃⌥K"
+    assert hotkey_name(1) == "⌃⌥H"
+    assert hotkey_name(2) == "⌃⌥Space"
+    assert hotkey_name(3) == "⌥⌘K"
+    assert hotkey_name(9) == "⌃⌥K"
+}
+
+test "an ignored app is left alone and never batched" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        add_ignored(mut s, "com.apple.Safari", "Safari")
+        assert is_ignored(s.settings, "com.apple.Safari")
+        assert !is_ignored(s.settings, "com.apple.Notes")
+        // A single swallow of an ignored app only explains itself.
+        event(mut s, "key")
+        assert s.phase is .Notice
+        assert s.notice is .Ignored
+        assert s.items.is_empty()
+        // Swallow-all skips it: Notes becomes the front window of the batch.
+        s.phase = .Idle
+        event(mut s, "all")
+        assert s.phase is .Shooting
+        assert s.cur.win.bundle == "com.apple.Notes"
+    }
+}
+
+test "ignored apps are listed once and settings survive a round trip" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        add_ignored(mut s, "com.apple.Safari", "Safari")
+        add_ignored(mut s, "com.apple.Safari", "Safari again")
+        assert s.settings.ignore.len() == 1
+        assert s.settings.ignore[0].app == "Safari"
+        s.settings.hotkey = 2
+        s.settings.music = false
+        s.settings.onboarded = true
+        save_settings(s)
+        let back = load_settings("/settings.json")
+        assert back.hotkey == 2
+        assert !back.music
+        assert back.battery
+        assert back.onboarded
+        assert back.ignore.len() == 1
+        assert back.ignore[0].bundle == "com.apple.Safari"
+    }
+}
+
+test "onboarding finishes once and stays finished" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        assert !s.settings.onboarded
+        enter(mut s, .Onboarding)
+        event(mut s, "esc")
+        assert s.phase is .Idle
+        assert s.settings.onboarded
+        assert load_settings("/settings.json").onboarded
     }
 }

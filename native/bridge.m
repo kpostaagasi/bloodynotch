@@ -67,7 +67,11 @@ uint64_t nt_next_event(uint8_t *out, size_t cap) {
 
 // ---------------------------------------------------------------- geometry
 
+/// The screen the notch lives on: the one under the pointer, so the hole follows the user
+/// across displays. Falls back to a notched screen, then the main one.
 static NSScreen *notch_screen(void) {
+    NSPoint m = NSEvent.mouseLocation;
+    for (NSScreen *s in NSScreen.screens) if (NSPointInRect(m, s.frame)) return s;
     for (NSScreen *s in NSScreen.screens) if (s.safeAreaInsets.top > 0) return s;
     return NSScreen.screens.firstObject;
 }
@@ -157,6 +161,38 @@ static void check_power(void);
 static void power_changed(void *ctx) { (void)ctx; check_power(); }
 
 static id<NSObject> g_monitors[2];
+static NSScreen *g_screen_seen;
+
+/// Announces a change of screen under the pointer, so the app can move the panel over.
+static void check_screen(void) {
+    NSScreen *s = notch_screen();
+    if (s != g_screen_seen) {
+        g_screen_seen = s;
+        push_event(@"screen");
+    }
+}
+
+/// Swallow shortcut presets: 0 control-option K, 1 control-option H, 2 control-option Space,
+/// 3 option-command K. Shift with the combination swallows everything. Returns 1 on success;
+/// on failure the old shortcuts stay registered and it returns 0.
+uint64_t nt_hotkeys(uint64_t preset) {
+    static const UInt32 codes[4] = { kVK_ANSI_K, kVK_ANSI_H, kVK_Space, kVK_ANSI_K };
+    static const UInt32 mods[4] = { controlKey | optionKey, controlKey | optionKey, controlKey | optionKey, optionKey | cmdKey };
+    if (preset > 3) return 0;
+    EventHotKeyRef a = NULL, b = NULL;
+    EventHotKeyID one = { 'KDLK', KEY_SWALLOW };
+    EventHotKeyID all = { 'KDLK', KEY_ALL };
+    if (RegisterEventHotKey(codes[preset], mods[preset], one, GetApplicationEventTarget(), 0, &a) != noErr) return 0;
+    if (RegisterEventHotKey(codes[preset], mods[preset] | shiftKey, all, GetApplicationEventTarget(), 0, &b) != noErr) {
+        UnregisterEventHotKey(a);
+        return 0;
+    }
+    if (g_swallow_key) UnregisterEventHotKey(g_swallow_key);
+    if (g_crunch_key) UnregisterEventHotKey(g_crunch_key);
+    g_swallow_key = a;
+    g_crunch_key = b;
+    return 1;
+}
 
 /// Starts the bridge. Returns the descriptor that becomes readable when events are waiting, or -1.
 int32_t nt_start(void) {
@@ -167,10 +203,7 @@ int32_t nt_start(void) {
 
     EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
     InstallEventHandler(GetApplicationEventTarget(), on_key, 1, &spec, NULL, NULL);
-    EventHotKeyID hk = { 'KDLK', KEY_SWALLOW };
-    if (RegisterEventHotKey(kVK_ANSI_K, controlKey | optionKey, hk, GetApplicationEventTarget(), 0, &g_swallow_key) != noErr) push_event(@"nokey");
-    EventHotKeyID all = { 'KDLK', KEY_ALL };
-    if (RegisterEventHotKey(kVK_ANSI_K, controlKey | optionKey | shiftKey, all, GetApplicationEventTarget(), 0, &g_crunch_key) != noErr) push_event(@"noall");
+    // Hotkeys are registered by the app through nt_hotkeys once settings are known.
 
     // For scripts: USR1 is the shortcut, USR2 shows and hides the orbit, WINCH swallows all.
     static dispatch_source_t sources[3];
@@ -184,8 +217,8 @@ int32_t nt_start(void) {
     }
 
     NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged;
-    g_monitors[0] = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e) { (void)e; check_pointer(); }];
-    g_monitors[1] = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e) { check_pointer(); return e; }];
+    g_monitors[0] = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e) { (void)e; check_pointer(); check_screen(); }];
+    g_monitors[1] = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e) { check_pointer(); check_screen(); return e; }];
 
     NSNotificationCenter *nc = NSWorkspace.sharedWorkspace.notificationCenter;
     void (^app_event)(NSNotification *) = ^(NSNotification *n) {

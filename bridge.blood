@@ -1,0 +1,117 @@
+/// The macOS side, implemented in `native/bridge.m`.
+namespace kara
+
+/// What the app asks of the Mac. Tests answer it from memory.
+pub service Mac {
+    fn start() -> i32
+    fn next_event(mut out: [u8]) -> u64
+    fn geometry(mut out: [f32])
+    fn place_panel()
+    fn panel_clicks(on: u64)
+    fn hot_area(x: f32, y: f32, w: f32, h: f32)
+    fn picker_keys(on: u64)
+    fn idle_seconds() -> f32
+    fn permissions() -> u64
+    fn ask_permission(which: u64)
+    fn focused_window(mut out: [u8]) -> u64
+    fn find_window(wid: u64, pid: u64) -> u64
+    fn window_state(wid: u64) -> u64
+    fn put_away(wid: u64) -> u64
+    fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64
+    fn reopen(path: [u8], link: [u8])
+    fn recent_apps(mut out: [u8]) -> u64
+    fn snapshot(wid: u64, path: [u8], w: f32, h: f32)
+    fn forget_snapshot(wid: u64)
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64
+    fn uncover()
+}
+
+/// The C functions behind `Mac.Live`.
+pub extern service Bridge {
+    fn start() -> i32 = "kd_start"
+    fn next_event(mut out: [u8]) -> u64 = "kd_next_event"
+    fn geometry(mut out: [f32]) = "kd_geometry"
+    fn place_panel() = "kd_place_panel"
+    fn panel_clicks(on: u64) = "kd_panel_clicks"
+    fn hot_area(x: f32, y: f32, w: f32, h: f32) = "kd_hot_area"
+    fn picker_keys(on: u64) = "kd_picker_keys"
+    fn idle_seconds() -> f32 = "kd_idle_seconds"
+    fn permissions() -> u64 = "kd_permissions"
+    fn ask_permission(which: u64) = "kd_ask_permission"
+    fn focused_window(mut out: [u8]) -> u64 = "kd_focused_window"
+    fn find_window(wid: u64, pid: u64) -> u64 = "kd_find_window"
+    fn window_state(wid: u64) -> u64 = "kd_window_state"
+    fn put_away(wid: u64) -> u64 = "kd_put_away"
+    fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64 = "kd_bring_back"
+    fn reopen(path: [u8], link: [u8]) = "kd_reopen"
+    fn recent_apps(mut out: [u8]) -> u64 = "kd_recent_apps"
+    fn snapshot(wid: u64, path: [u8], w: f32, h: f32) = "kd_snapshot"
+    fn forget_snapshot(wid: u64) = "kd_forget_snapshot"
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 = "kd_play"
+    fn uncover() = "kd_uncover"
+}
+
+pub layer Mac.Live: Mac needs { Bridge } {
+    fn start() -> i32 { Bridge.start() }
+    fn next_event(mut out: [u8]) -> u64 { Bridge.next_event(mut out) }
+    fn geometry(mut out: [f32]) { Bridge.geometry(mut out) }
+    fn place_panel() { Bridge.place_panel() }
+    fn panel_clicks(on: u64) { Bridge.panel_clicks(on) }
+    fn hot_area(x: f32, y: f32, w: f32, h: f32) { Bridge.hot_area(x, y, w, h) }
+    fn picker_keys(on: u64) { Bridge.picker_keys(on) }
+    fn idle_seconds() -> f32 { Bridge.idle_seconds() }
+    fn permissions() -> u64 { Bridge.permissions() }
+    fn ask_permission(which: u64) { Bridge.ask_permission(which) }
+    fn focused_window(mut out: [u8]) -> u64 { Bridge.focused_window(mut out) }
+    fn find_window(wid: u64, pid: u64) -> u64 { Bridge.find_window(wid, pid) }
+    fn window_state(wid: u64) -> u64 { Bridge.window_state(wid) }
+    fn put_away(wid: u64) -> u64 { Bridge.put_away(wid) }
+    fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64 { Bridge.bring_back(wid, x, y, w, h) }
+    fn reopen(path: [u8], link: [u8]) { Bridge.reopen(path, link) }
+    fn recent_apps(mut out: [u8]) -> u64 { Bridge.recent_apps(mut out) }
+    fn snapshot(wid: u64, path: [u8], w: f32, h: f32) { Bridge.snapshot(wid, path, w, h) }
+    fn forget_snapshot(wid: u64) { Bridge.forget_snapshot(wid) }
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 { Bridge.play(wid, mesh, cols, rows, frames, seconds, backwards) }
+    fn uncover() { Bridge.uncover() }
+}
+
+/// Room for one JSON answer or event.
+const TEXT_CAP: u64 = 16_384
+
+/// Runs `fill` over a scratch buffer and returns what it wrote as text.
+priv fn text_from(fill: |mut [u8]| -> u64) -> str {
+    let b = std.buf.filled<u8>(TEXT_CAP, 0u8)
+    let n = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut b, 0, TEXT_CAP)
+        fill(mut dst)
+    }
+    let all: [u8] = std.buf.slice_u8_mut(mut b, 0, n)
+    std.text.from_utf8_slice(all) ?? ""
+}
+
+pub fn next_event() -> str needs { Mac } { text_from { mut d => Mac.next_event(mut d) } }
+pub fn focused_window() -> str needs { Mac } { text_from { mut d => Mac.focused_window(mut d) } }
+pub fn recent_apps() -> str needs { Mac } { text_from { mut d => Mac.recent_apps(mut d) } }
+
+/// Where the notch is, in points with y running down.
+@derive(Copy)
+pub struct Geometry {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub w: f32 = 1512.0
+    pub h: f32 = 982.0
+    pub notch_w: f32 = 185.0
+    pub notch_h: f32 = 32.0
+    pub has_notch: bool = true
+}
+
+pub fn read_geometry() -> Geometry needs { Mac } {
+    let b = std.buf.filled<f32>(7, 0.0)
+    {
+        let dst: [f32] = std.buf.slice_mut<f32>(mut b, 0, 7)
+        Mac.geometry(mut dst)
+    }
+    Geometry {
+        x: b[0], y: b[1], w: b[2], h: b[3], notch_w: b[4], notch_h: b[5], has_notch: b[6] > 0.5,
+    }
+}

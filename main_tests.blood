@@ -1,0 +1,121 @@
+/// The whole life of a window, against a Mac that lives in memory.
+namespace kara
+
+priv fn fill_text(mut out: [u8], s: str) -> u64 {
+    for i in 0..s.len() { out[i] = s.byte(i) }
+    s.len()
+}
+
+/// A Mac with one Safari window (7) in front, which obeys every request.
+priv layer CalmMac: Mac {
+    fn start() -> i32 { 3 }
+    fn next_event(mut _out: [u8]) -> u64 { 0 }
+    fn geometry(mut _out: [f32]) {}
+    fn place_panel() {}
+    fn panel_clicks(_on: u64) {}
+    fn hot_area(_x: f32, _y: f32, _w: f32, _h: f32) {}
+    fn picker_keys(_on: u64) {}
+    fn idle_seconds() -> f32 { 60.0 }
+    fn permissions() -> u64 { 3 }
+    fn ask_permission(_which: u64) {}
+    fn focused_window(mut out: [u8]) -> u64 {
+        fill_text(mut out, std.json.encode(Win { wid: 7, pid: 1, bundle: "com.apple.Safari", app: "Safari", title: "Fonlar", x: 100, y: 80, w: 800, h: 600 }))
+    }
+    fn find_window(_wid: u64, _pid: u64) -> u64 { 1 }
+    fn window_state(_wid: u64) -> u64 { 1 }
+    fn put_away(_wid: u64) -> u64 { 1 }
+    fn bring_back(_wid: u64, _x: f32, _y: f32, _w: f32, _h: f32) -> u64 { 1 }
+    fn reopen(_path: [u8], _link: [u8]) {}
+    fn recent_apps(mut out: [u8]) -> u64 {
+        let apps: Vec<App> = [App { bundle: "com.microsoft.Excel", app: "Excel", path: "/x" }]
+        fill_text(mut out, std.json.encode(apps))
+    }
+    fn snapshot(_wid: u64, _path: [u8], _w: f32, _h: f32) {}
+    fn forget_snapshot(_wid: u64) {}
+    fn play(_wid: u64, _mesh: [f32], _cols: u64, _rows: u64, _frames: u64, _seconds: f32, _backwards: u64) -> u64 { 1 }
+    fn uncover() {}
+}
+
+priv fn fresh() -> State { State { file: "/items.json", now: Now { secs: 1_798_372_800, offset: 10_800 } } }
+
+/// Runs the shortcut up to the moment the picker is on screen.
+priv fn swallowed() -> State needs { Mac, std.sys.Fs } {
+    let s = fresh()
+    event(mut s, "key")
+    event(mut s, "shot:7")
+    event(mut s, "cover")
+    event(mut s, "played")
+    s
+}
+
+test "the shortcut swallows the front window and asks when" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        event(mut s, "key")
+        assert s.phase is .Shooting
+        event(mut s, "shot:99")
+        assert s.phase is .Shooting
+        event(mut s, "shot:7")
+        assert s.phase is .Swallowing && s.items.is_empty()
+        event(mut s, "cover")
+        // On disk before the animation ends, so a crash cannot lose the window.
+        assert load("/items.json").len() == 1
+        event(mut s, "played")
+        assert s.phase is .Picking
+    }
+}
+
+test "a digit sets the time" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        event(mut s, "digit:2")
+        assert s.phase is .Idle
+        assert s.items[0].at == s.now.secs + 3_600
+        assert load("/items.json")[0].at == s.now.secs + 3_600
+    }
+}
+
+test "escape gives the window straight back" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        event(mut s, "esc")
+        assert s.phase is .Spitting
+        event(mut s, "played")
+        assert s.phase is .Idle && s.items.is_empty()
+        assert load("/items.json").is_empty()
+    }
+}
+
+test "choosing an app waits for exactly that app" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        event(mut s, "digit:6")
+        assert s.phase is .PickingApp
+        event(mut s, "digit:4")
+        assert s.phase is .PickingApp
+        event(mut s, "digit:1")
+        assert s.phase is .Idle && s.items[0].wait_app == "Excel"
+        event(mut s, "app:com.apple.Music")
+        assert s.queue.is_empty()
+        event(mut s, "app:com.microsoft.Excel")
+        assert s.queue.len() == 1
+    }
+}
+
+test "the shortcut does nothing in the middle of an animation" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = fresh()
+        event(mut s, "key")
+        event(mut s, "shot:7")
+        event(mut s, "key")
+        assert s.phase is .Swallowing
+    }
+}
+
+test "a missing or damaged file starts empty" {
+    provide { std.sys.MemFs } {
+        assert load("/none.json").is_empty()
+        std.sys.write_text("/bad.json", "{oops")?
+        assert load("/bad.json").is_empty()
+    }
+}

@@ -1,0 +1,58 @@
+/// The fall: a window's surface as a grid of points, each pulled into the hole.
+/// Near points go first, so the window stretches, twists and drains instead of merely shrinking.
+namespace kara
+
+pub const COLS: u64 = 33
+pub const ROWS: u64 = 25
+pub const FRAMES: u64 = 48
+
+/// Share of the animation the farthest corner waits before it starts to move.
+const LAG: f32 = 0.42
+/// Radians a point turns around the hole on its way in.
+const TWIST: f32 = 1.15
+
+@derive(Copy)
+pub struct Spot { pub x: f32, pub y: f32, pub shade: f32 }
+
+priv fn clamp01(v: f32) -> f32 { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+
+/// Where the point (`px`, `py`) is at time `t` (0 to 1). `reach` is the farthest corner's distance.
+pub fn fall(px: f32, py: f32, hx: f32, hy: f32, reach: f32, t: f32) -> Spot {
+    let dx = px - hx
+    let dy = py - hy
+    let far = std.f32.sqrt(dx * dx + dy * dy) / reach
+    let u = clamp01((t - LAG * far) / (1.0 - LAG))
+    // Gravity: slow to leave, fast to arrive.
+    let e = u * u * (1.5 - 0.5 * u)
+    let turn = TWIST * e * e
+    let c = std.f32.cos(turn)
+    let s = std.f32.sin(turn)
+    let r = 1.0 - e
+    let squeeze = r * (1.0 - 0.45 * e)
+    Spot {
+        x: hx + (dx * c - dy * s) * squeeze
+        y: hy + (dx * s + dy * c) * r
+        shade: 1.0 - e * e
+    }
+}
+
+/// Every frame of the fall for a window at `x`, `y` sized `w` by `h`: x, y, shade per point.
+pub fn fall_mesh(x: f32, y: f32, w: f32, h: f32, hx: f32, hy: f32) -> Vec<f32> {
+    let ax = std.num.max(std.f32.abs(x - hx), std.f32.abs(x + w - hx))
+    let ay = std.num.max(std.f32.abs(y - hy), std.f32.abs(y + h - hy))
+    let reach = std.num.max(std.f32.sqrt(ax * ax + ay * ay), 1.0)
+    let out = Vec.with_capacity<f32>(COLS * ROWS * FRAMES * 3)
+    for f in 0..FRAMES {
+        let t = f.to_f32() / (FRAMES - 1).to_f32()
+        for r in 0..ROWS {
+            let py = y + h * r.to_f32() / (ROWS - 1).to_f32()
+            for c in 0..COLS {
+                let p = fall(x + w * c.to_f32() / (COLS - 1).to_f32(), py, hx, hy, reach, t)
+                out.push(p.x)
+                out.push(p.y)
+                out.push(p.shade)
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,263 @@
+/// What the notch looks like in each phase.
+namespace kara
+
+const PANEL_W: f32 = 460.0
+/// Width of each ear beside the notch while something is inside.
+const EAR: f32 = 34.0
+
+priv fn ink(a: f32) -> ui.Color { ui.Color.srgb(255u8, 246u8, 236u8, a) }
+priv fn ember(a: f32) -> ui.Color { ui.Color.srgb(255u8, 158u8, 74u8, a) }
+priv fn black() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
+
+/// Size of the black shape hanging from the top edge.
+pub fn shape_size(s: State) -> ui.Size {
+    let g = s.geo
+    match s.phase {
+        .Idle => ui.Size { w: if s.items.is_empty() { g.notch_w } else { g.notch_w + 2.0 * EAR }, h: g.notch_h }
+        .Shooting | .Swallowing | .Spitting => ui.Size { w: g.notch_w + 2.0 * EAR + 16.0, h: g.notch_h + 12.0 }
+        .Open => ui.Size { w: PANEL_W, h: g.notch_h + 226.0 }
+        .Picking => ui.Size { w: PANEL_W, h: g.notch_h + 186.0 }
+        .PickingApp => ui.Size { w: PANEL_W, h: g.notch_h + 186.0 }
+        .Notice => ui.Size { w: 400.0, h: g.notch_h + 104.0 }
+    }
+}
+
+/// Size of the transparent window every shape fits in.
+pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 20.0, h: g.notch_h + 240.0 } }
+
+priv fn font(pt: f32, face: u8 = 0u8) -> ui.Font { ui.Font { size_pt: pt, face } }
+
+pub fn draw(s: State, mut v: ui.View<Msg>) {
+    let size = shape_size(s)
+    let w = v.spring("w", size.w, motion.MORPH)
+    let h = v.spring("h", size.h, motion.MORPH)
+    let round: f32 = if s.phase is .Idle { 9.0 } else { 22.0 }
+    let shape = v.style(ui.Style {
+        bg: .Some(black())
+        radii: .Some(ui.CornerRadii.new(0.0, 0.0, round, round))
+        clip_children: true
+    })
+    v.col("stage", ui.Box { align: .Center }) { mut v =>
+        v.stack("shape", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: shape }) { mut v =>
+            match s.phase {
+                .Idle => draw_ears(s, w, mut v)
+                .Shooting | .Swallowing | .Spitting => draw_glow(s, w, h, mut v)
+                .Open => draw_orbit(s, w, mut v)
+                .Picking => draw_times(s, mut v)
+                .PickingApp => draw_apps(s, mut v)
+                .Notice => draw_notice(s, mut v)
+            }
+        }
+    }
+}
+
+/// At rest: a small lit hole on the left, how many windows it holds on the right.
+priv fn draw_ears(s: State, w: f32, mut v: ui.View<Msg>) {
+    if s.items.is_empty() { return }
+    let mid = s.geo.notch_h / 2.0
+    v.canvas("ears", ui.Size { w, h: s.geo.notch_h }) { mut c, _ =>
+        let at = ui.canvas.Pt.new(EAR / 2.0 + 3.0, mid)
+        c.arc(at, 5.5, 0.0, 6.283, ui.canvas.StrokeStyle { width: 1.6, ink: ember(0.95) })
+        c.line(ui.canvas.Pt.new(at.x - 10.0, mid + 1.5), ui.canvas.Pt.new(at.x + 10.0, mid - 1.5), ui.canvas.StrokeStyle { width: 1.4, ink: ink(0.9), caps: ui.CAP_ROUND })
+    }
+    let count = v.style(ui.Style { color: .Some(ink(0.85)), font: font(12.0, ui.FACE_SEMIBOLD) })
+    v.row("count", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.geo.notch_h }, justify: .End, align: .Center, pad: ui.Insets { right: EAR / 2.0 } }) { mut v =>
+        v.text("n", "${s.items.len()}", count)
+    }
+}
+
+/// While a window falls in or climbs out: the rim of the hole catches light.
+priv fn draw_glow(s: State, w: f32, h: f32, mut v: ui.View<Msg>) {
+    v.canvas("glow", ui.Size { w, h }) { mut c, _ =>
+        let bright = 0.55 + 0.35 * std.f32.sin(s.spin * 9.0)
+        for i in 0..5u64 {
+            let k = i.to_f32()
+            let y = h - 1.5 - k * 1.6
+            let inset = 16.0 + k * 5.0
+            c.line(ui.canvas.Pt.new(inset, y), ui.canvas.Pt.new(w - inset, y), ui.canvas.StrokeStyle { width: 2.2, ink: ember(bright * (1.0 - k * 0.19)), caps: ui.CAP_ROUND })
+        }
+    }
+}
+
+const ORBIT_X: f32 = 168.0
+const ORBIT_Y: f32 = 50.0
+
+/// The open hole: a tilted disc of light, with the windows circling as planets.
+priv fn draw_orbit(s: State, w: f32, mut v: ui.View<Msg>) {
+    let cx = w / 2.0
+    let cy = s.geo.notch_h + 88.0
+    // Painted back to front: far half of the disc, the shadow and its ring, near half.
+    let field = ui.Size { w, h: s.geo.notch_h + 176.0 }
+    v.canvas("far", field) { mut c, _ => paint_disc(mut c, cx, cy, s.spin, 16, 32, 0.75) }
+    v.canvas("hole", field) { mut c, _ => paint_hole(mut c, cx, cy) }
+    v.canvas("near", field) { mut c, _ => paint_disc(mut c, cx, cy, s.spin, 0, 16, 1.0) }
+    let n = s.items.len()
+    let named: Option<u64> = .None
+    for i in 0..n {
+        let a = s.spin * 0.22 + i.to_f32() * 6.2831855 / n.to_f32()
+        // Planets on the near side of the orbit are larger.
+        let depth = (std.f32.sin(a) + 1.0) / 2.0
+        let side = 26.0 + 12.0 * depth
+        let x = cx + ORBIT_X * std.f32.cos(a) - side / 2.0
+        let y = cy + ORBIT_Y * std.f32.sin(a) - side / 2.0
+        if v.is_hovered(ui.key("stage").child("shape").child("slot${i}").child("planet")) { named = .Some(i) }
+        v.col("slot${i}", ui.Box { w: .Hug, pad: ui.Insets { left: x, top: y } }) { mut v =>
+            let st = v.style(ui.Style { opacity: 0.6 + 0.4 * depth, hover_opacity: .Some(1.0) })
+            v.icon_styled("planet", s.items[i].win.path, ui.Size { w: side, h: side }, ui.IconSpec { kind: ui.IconKind.File, tint: ui.IconTint.Native { alpha: 1.0 } }, st)
+            v.on_click(Msg.Call(s.items[i].win.wid))
+        }
+    }
+    let title = v.style(ui.Style { color: .Some(ink(0.95)), font: font(13.0, ui.FACE_SEMIBOLD) })
+    let quiet = v.style(ui.Style { color: .Some(ink(0.55)), font: font(12.0) })
+    let link = v.style(ui.Style { color: .Some(ink(0.4)), hover_color: .Some(ink(0.9)), font: font(11.0) })
+    v.col("caption", ui.Box { w: .Fixed { pt: w }, align: .Center, gap: 3.0, pad: ui.Insets { top: s.geo.notch_h + 172.0 } }) { mut v =>
+        if named is .Some(i) {
+            let it = s.items[i]
+            v.text("t", short(if it.win.title.is_empty() { it.win.app.clone() } else { it.win.title.clone() }, 48), title)
+            v.text("w", "${it.when(s.now)} dönecek · tıkla, şimdi gelsin", quiet)
+        } else if n == 0 {
+            v.text("t", "BloodyNotch boş", title)
+            v.text("w", "Bir pencereyi yutmak için ⌃⌥K", quiet)
+        } else {
+            v.text("t", "$n pencere yörüngede", title)
+            v.text("w", "Yenisini yutmak için ⌃⌥K", quiet)
+        }
+    }
+    v.row("foot", ui.Box { w: .Fixed { pt: w }, justify: .End, pad: ui.Insets { top: s.geo.notch_h + 4.0, right: 16.0 } }) { mut v =>
+        v.text("quit", "Çıkış", link)
+        v.on_click(Msg.Quit)
+    }
+}
+
+const DISC_STEPS: f32 = 32.0
+/// Height of the tilted disc as a share of its width.
+const TILT: f32 = 0.17
+
+priv fn on_disc(cx: f32, cy: f32, r: f32, a: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(cx + r * std.f32.cos(a), cy + r * TILT * std.f32.sin(a))
+}
+
+/// Light of the disc at angle `a`: the side turning towards us is brighter and whiter.
+priv fn disc_ink(a: f32, spin: f32, power: f32) -> ui.Color {
+    let toward = 0.62 - 0.38 * std.f32.cos(a)
+    let ripple = 0.86 + 0.14 * std.f32.sin(a * 3.0 - spin * 2.6)
+    ui.Color.with_alpha(ui.Color.mix_srgb(ember(1.0), ink(1.0), toward * 0.8), power * toward * ripple)
+}
+
+/// Segments `from` to `to` of a disc that is brightest near its inner edge and fades outwards.
+priv fn paint_disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, spin: f32, from: u64, to: u64, power: f32) {
+    let radii: [f32; 4] = [33.0, 45.0, 62.0, 100.0]
+    let light: [f32; 4] = [0.0, 0.95, 0.42, 0.0]
+    for i in from..to {
+        let a = i.to_f32() * 6.2831855 / DISC_STEPS
+        let b = (i + 1).to_f32() * 6.2831855 / DISC_STEPS
+        for k in 0..3u64 {
+            let pa = on_disc(cx, cy, radii[k], a)
+            let pb = on_disc(cx, cy, radii[k], b)
+            let qa = on_disc(cx, cy, radii[k + 1], a)
+            let qb = on_disc(cx, cy, radii[k + 1], b)
+            let ia = disc_ink(a, spin, power * light[k])
+            let ib = disc_ink(b, spin, power * light[k])
+            let oa = disc_ink(a, spin, power * light[k + 1])
+            let ob = disc_ink(b, spin, power * light[k + 1])
+            c.tri(pa, qa, pb, ia, oa, ib, 0u32)
+            c.tri(pb, qa, qb, ib, oa, ob, 0u32)
+        }
+    }
+}
+
+/// The shadow, and around it the light bent over the top from behind.
+priv fn paint_hole(mut c: ui.canvas.Ctx, cx: f32, cy: f32) {
+    let mid = ui.canvas.Pt.new(cx, cy)
+    let r: f32 = 27.0
+    c.arc(mid, r / 2.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: r + 1.0, ink: black() })
+    for i in 0..12u64 {
+        let k = i.to_f32() / 12.0
+        let fade = (1.0 - k) * (1.0 - k)
+        c.arc(mid, r + 1.0 + k * 13.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.with_alpha(ui.Color.mix_srgb(ink(1.0), ember(1.0), k), 0.8 * fade) })
+    }
+}
+
+priv fn draw_head(s: State, question: str, mut v: ui.View<Msg>) {
+    let title = v.style(ui.Style { color: .Some(ink(0.95)), font: font(13.0, ui.FACE_SEMIBOLD) })
+    let link = v.style(ui.Style { color: .Some(ink(0.5)), hover_color: .Some(ink(0.95)), font: font(12.0) })
+    v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        v.icon("app", s.cur.win.path, ui.Size { w: 20.0, h: 20.0 }, ui.IconSpec { kind: ui.IconKind.File, tint: ui.IconTint.Native { alpha: 1.0 } })
+        v.text_box("q", question, .Fill, .Hug, title)
+        v.text("esc", "Geri ver  esc", link)
+        v.on_click(Msg.Cancel)
+    }
+}
+
+/// One numbered answer in a picker.
+priv fn draw_choice(key: str, digit: u64, label: str, icon: str, w: f32, move msg: Msg, mut v: ui.View<Msg>) {
+    let cell = v.style(ui.Style { bg: .Some(ink(0.08)), hover_bg: .Some(ink(0.18)), pressed_bg: .Some(ember(0.4)), radius: 9.0, squircle: true })
+    let text = v.style(ui.Style { color: .Some(ink(0.92)), font: font(12.5) })
+    let number = v.style(ui.Style { color: .Some(ember(0.95)), font: font(12.0, ui.FACE_SEMIBOLD) })
+    v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 34.0 }, gap: 8.0, align: .Center, style: cell, pad: ui.Insets.xy(11.0, 0.0) }) { mut v =>
+        v.on_click(move msg)
+        v.text("d", "$digit", number)
+        if !icon.is_empty() { v.icon("i", icon, ui.Size { w: 18.0, h: 18.0 }, ui.IconSpec { kind: ui.IconKind.File, tint: ui.IconTint.Native { alpha: 1.0 } }) }
+        v.text_box("l", label, .Fill, .Hug, text)
+    }
+}
+
+priv fn draw_times(s: State, mut v: ui.View<Msg>) {
+    v.col("times", ui.Box { gap: 8.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 10.0 } }) { mut v =>
+        draw_head(s, "${short(s.cur.win.app, 22)} ne zaman dönsün?", mut v)
+        let cs = choices(s.now)
+        for r in 0..3u64 {
+            v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
+                for c in 0..2u64 {
+                    let i = r * 2 + c
+                    if i < cs.len() {
+                        draw_choice("c${i}", i + 1, cs[i].label, "", 206.0, Msg.Pick(i + 1), mut v)
+                    } else {
+                        draw_choice("c${i}", i + 1, "Bir uygulama açılınca…", "", 206.0, Msg.Pick(i + 1), mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_apps(s: State, mut v: ui.View<Msg>) {
+    v.col("apps", ui.Box { gap: 8.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 10.0 } }) { mut v =>
+        draw_head(s, "Hangi uygulama açılınca dönsün?", mut v)
+        for r in 0..3u64 {
+            v.row_ix(r, ui.Box { gap: 8.0 }) { mut v =>
+                for c in 0..3u64 {
+                    let i = r * 3 + c
+                    if i < s.apps.len() { draw_choice("a${i}", i + 1, short(s.apps[i].app, 11), s.apps[i].path, 134.6, Msg.Pick(i + 1), mut v) }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_notice(s: State, mut v: ui.View<Msg>) {
+    let title = v.style(ui.Style { color: .Some(ink(0.95)), font: font(13.0, ui.FACE_SEMIBOLD) })
+    let quiet = v.style(ui.Style { color: .Some(ink(0.6)), font: font(12.0) })
+    let action = v.style(ui.Style { color: .Some(ember(1.0)), hover_color: .Some(ink(1.0)), font: font(12.0, ui.FACE_SEMIBOLD) })
+    let (head, body, label) = notice_text(s.notice)
+    v.col("notice", ui.Box { gap: 6.0, pad: ui.Insets { left: 22.0, right: 22.0, top: s.geo.notch_h + 10.0 } }) { mut v =>
+        v.text("h", head, title)
+        v.text_box("b", body, .Fill, .Hug, quiet)
+        if !label.is_empty() {
+            v.text("a", label, action)
+            v.on_click(Msg.Grant)
+        }
+    }
+}
+
+/// Heading, explanation and button for a notice.
+pub fn notice_text(n: Notice) -> (str, str, str) {
+    match n {
+        .Access => ("Pencereleri tutabilmem için izin gerek", "Sistem Ayarları › Erişilebilirlik içinde BloodyNotch'i aç.", "Ayarları aç")
+        .Screen => ("Pencerenin görüntüsü için izin gerek", "Ekran Kaydı izni olmadan düz bir kart yutulur.", "Ayarları aç")
+        .FullScreen => ("Tam ekran pencere yutulamaz", "Önce tam ekrandan çık, sonra ⌃⌥K.", "")
+        .NoWindow => ("Yutacak pencere yok", "Bir pencereyi öne getir, sonra ⌃⌥K.", "")
+        .Refused => ("Bu pencere yutulmaya direndi", "Uygulaması küçültülmesine izin vermiyor.", "")
+        .KeyTaken => ("⌃⌥K başka bir uygulamada", "O kısayolu boşalt, sonra BloodyNotch'i yeniden aç.", "")
+    }
+}

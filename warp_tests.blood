@@ -1,0 +1,39 @@
+namespace kara
+
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.05 }
+
+test "the first frame is the untouched window" {
+    let m = fall_mesh(100.0, 80.0, 800.0, 600.0, 756.0, 16.0)
+    assert m.len() == COLS * ROWS * FRAMES * 3
+    let last = (COLS * ROWS - 1) * 3
+    assert near(m[0], 100.0) && near(m[1], 80.0) && near(m[2], 1.0)
+    assert near(m[last], 900.0) && near(m[last + 1], 680.0) && near(m[last + 2], 1.0)
+}
+
+test "the last frame is entirely inside the hole" {
+    let m = fall_mesh(-40.0, 300.0, 1600.0, 900.0, 756.0, 16.0)
+    let i = COLS * ROWS * (FRAMES - 1) * 3
+    while i < m.len() {
+        assert near(m[i], 756.0) && near(m[i + 1], 16.0) && near(m[i + 2], 0.0)
+        i += 3
+    }
+}
+
+test "a point never moves away from the hole" {
+    let prev = std.f32.MAX
+    for f in 0..FRAMES {
+        let p = fall(300.0, 700.0, 756.0, 16.0, 900.0, f.to_f32() / (FRAMES - 1).to_f32())
+        let dx = p.x - 756.0
+        let dy = p.y - 16.0
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        assert d <= prev + 0.05
+        prev = d
+    }
+}
+
+test "near points leave before far ones" {
+    let close = fall(756.0, 100.0, 756.0, 16.0, 900.0, 0.3)
+    let far = fall(756.0, 900.0, 756.0, 16.0, 900.0, 0.3)
+    assert close.y < 99.0
+    assert near(far.y, 900.0)
+}

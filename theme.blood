@@ -93,12 +93,13 @@ priv fn pill(key: str, icon: str, label: str, tone: Tone, move msg: Msg, mut v: 
     }
 }
 
-/// A round icon button. `on` keeps it red.
-priv fn dot_button(key: str, icon: str, side: f32, glyph: f32, on: bool, move msg: Msg, mut v: ui.View<Msg>) {
+/// A round icon button. `on` keeps it red; `name` is what a screen reader says.
+priv fn dot_button(key: str, icon: str, name: str, side: f32, glyph: f32, on: bool, move msg: Msg, mut v: ui.View<Msg>) {
     let box_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(surf(0.14)), pressed_bg: .Some(surf(0.24)), corners: ui.CornerShape.Circle })
     let ink_st = v.style(ui.Style { color: .Some(if on { fresh(1.0) } else { surf(0.66) }), hover_color: .Some(if on { fresh(1.0) } else { ink() }), inherit_hover: true })
     v.row(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: box_st }) { mut v =>
         v.on_click(move msg)
+        v.describe_click_label(name)
         v.icon_styled("i", icon, ui.Size { w: glyph, h: glyph }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, ink_st)
     }
 }

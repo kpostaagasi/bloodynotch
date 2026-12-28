@@ -263,17 +263,43 @@ priv fn draw_header(s: State, settings: bool, mut v: ui.View<Msg>) {
             symbol("li", level_icon(s.level), 13.0, ink(), mut v)
             v.canvas_static("ll", ui.Size { w: 104.0, h: 12.0 }) { mut c => paint_vein(mut c, 8.0, 100.0, 6.0, level, 0.0, 0.0, 5.0) }
         } else {
-            if s.power.present {
-                v.row("power", ui.Box { w: .Hug, h: .Fixed { pt: nh }, gap: 5.0, align: .Center, pad: ui.Insets { right: 8.0 } }) { mut v =>
-                    v.text("n", "${s.power.pct}%", cap_st(ink_2(), number(12.5), mut v))
-                    gauge("g", 14.0, s.power.pct.to_f32() / 100.0, mut v)
-                    if s.power.charging { symbol("c", "bolt.fill", 9.0, ink_2(), mut v) }
+            let awake = if s.awake { "Staying awake" } else { "Keep awake" }
+            let k0 = tip_k("mirror", mut v)
+            let k1 = tip_k("awake", mut v)
+            let k2 = tip_k("gear", mut v)
+            v.stack("say", ui.Box { w: .Fixed { pt: TIP_W }, h: .Fixed { pt: nh } }) { mut v =>
+                let quiet = 1.0 - ui.clamp01(k0 + k1 + k2)
+                if s.power.present && quiet > 0.02 {
+                    v.row("power", ui.Box { w: .Fixed { pt: TIP_W }, h: .Fixed { pt: nh }, gap: 5.0, align: .Center, justify: .End, pad: ui.Insets { right: 8.0 }, style: v.style(ui.Style { opacity: quiet }) }) { mut v =>
+                        v.text("n", "${s.power.pct}%", cap_st(ink_2(), number(12.5), mut v))
+                        gauge("g", 14.0, s.power.pct.to_f32() / 100.0, mut v)
+                        if s.power.charging { symbol("c", "bolt.fill", 9.0, ink_2(), mut v) }
+                    }
                 }
+                tip("t0", "Mirror", k0, nh, mut v)
+                tip("t1", awake, k1, nh, mut v)
+                tip("t2", "Settings", k2, nh, mut v)
             }
-            dot_button("mirror", "web.camera.fill", 26.0, 14.0, s.side is .Mirror && s.page is .Now && !settings, Msg.Beside { side: if s.side is .Mirror { .Agenda } else { .Mirror } }, mut v)
-            dot_button("awake", "cup.and.saucer.fill", 26.0, 14.0, s.awake, Msg.Awake, mut v)
-            dot_button("gear", "gearshape.fill", 26.0, 13.0, settings, Msg.Settings, mut v)
+            dot_button("mirror", "web.camera.fill", "Mirror", 26.0, 14.0, s.side is .Mirror && s.page is .Now && !settings, Msg.Beside { side: if s.side is .Mirror { .Agenda } else { .Mirror } }, mut v)
+            dot_button("awake", "cup.and.saucer.fill", awake, 26.0, 14.0, s.awake, Msg.Awake, mut v)
+            dot_button("gear", "gearshape.fill", "Settings", 26.0, 13.0, settings, Msg.Settings, mut v)
         }
+    }
+}
+
+/// Room beside the icons for the charge, or for the name of the icon under the pointer.
+const TIP_W: f32 = 120.0
+
+/// How much of the name of icon `key` is there.
+priv fn tip_k(key: str, mut v: ui.View<Msg>) -> f32 {
+    let hot = v.hover_within(v.scope_id().child(key))
+    v.spring("tip_${key}", if hot { 1.0 } else { 0.0 }, motion.SWIFT)
+}
+
+priv fn tip(key: str, label: str, k: f32, h: f32, mut v: ui.View<Msg>) {
+    if k < 0.02 { return }
+    v.row(key, ui.Box { w: .Fixed { pt: TIP_W }, h: .Fixed { pt: h }, align: .Center, justify: .End, pad: ui.Insets { right: 8.0 }, style: v.style(ui.Style { opacity: ui.clamp01(k) }) }) { mut v =>
+        v.text("l", label, cap_st(ink(), font(11.5, ui.FACE_MEDIUM), mut v))
     }
 }
 
@@ -304,6 +330,7 @@ priv fn pref(key: str, label: str, sub: str, on: bool, w: f32, move msg: Msg, mu
     let hot = v.style(ui.Style { hover_bg: .Some(surf(0.075)), radius: 8.0, squircle: true })
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: if sub.is_empty() { 32.0 } else { 40.0 } }, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: hot }) { mut v =>
         v.on_click(move msg)
+        v.describe_click_label(if on { "Turn ${label} off" } else { "Turn ${label} on" })
         v.col("c", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
             v.text("t", label, text_st(ink(), font(12.5, ui.FACE_MEDIUM), mut v))
             if !sub.is_empty() { v.text("s", sub, text_st(ink_2(), font(11.0), mut v)) }
@@ -389,7 +416,7 @@ priv fn draw_ignored(s: State, w: f32, mut v: ui.View<Msg>) {
             if !g.path.is_empty() { app_icon("i", g.path, 20.0, mut v) }
             line("n", g.app, w - 90.0, ink(), font(12.5, ui.FACE_MEDIUM), mut v)
             v.space()
-            dot_button("x", "xmark", 24.0, 9.0, false, Msg.Unignore { n: i }, mut v)
+            dot_button("x", "xmark", "Take ${g.app} off the list", 24.0, 9.0, false, Msg.Unignore { n: i }, mut v)
         }
     }
     v.row("add", ui.Box { w: .Fixed { pt: w }, gap: 10.0, align: .Center, pad: ui.Insets { left: 8.0, top: 8.0 } }) { mut v =>

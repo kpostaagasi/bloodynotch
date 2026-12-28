@@ -83,14 +83,15 @@ priv fn draw_transport(s: State, w: f32, mut v: ui.View<Msg>) {
     let go = v.style(ui.Style { bg: .Some(if on { blood(1.0) } else { surf(0.16) }), hover_bg: .Some(if on { fresh(1.0) } else { surf(0.24) }), pressed_bg: .Some(clot(1.0)), corners: ui.CornerShape.Circle })
     v.row("transport", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
         v.row("keys", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            dot_button("prev", "backward.fill", 30.0, 15.0, false, Msg.Media { cmd: 2 }, mut v)
+            dot_button("prev", "backward.fill", "Previous track", 30.0, 15.0, false, Msg.Media { cmd: 2 }, mut v)
             v.row("play", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: go }) { mut v =>
                 v.on_click(Msg.Media { cmd: 0 })
+                v.describe_click_label(if s.track.playing { "Pause" } else { "Play" })
                 symbol("ic", if s.track.playing { "pause.fill" } else { "play.fill" }, 14.0, ink(), mut v)
             }
-            dot_button("next", "forward.fill", 30.0, 15.0, false, Msg.Media { cmd: 1 }, mut v)
+            dot_button("next", "forward.fill", "Next track", 30.0, 15.0, false, Msg.Media { cmd: 1 }, mut v)
         }
-        dot_button("out", output_icon(s.sound), 30.0, 14.0, s.side is .Outputs, Msg.Beside { side: if s.side is .Outputs { .Agenda } else { .Outputs } }, mut v)
+        dot_button("out", output_icon(s.sound), "Volume and output", 30.0, 14.0, s.side is .Outputs, Msg.Beside { side: if s.side is .Outputs { .Agenda } else { .Outputs } }, mut v)
     }
 }
 
@@ -123,7 +124,7 @@ priv fn draw_agenda(s: State, w: f32, mut v: ui.View<Msg>) {
         }
         v.col("plans", ui.Box { w: .Fixed { pt: col }, gap: 5.0, align: .Start }) { mut v =>
             if s.day.access != 1 {
-                v.text_box("why", if s.day.access == 2 { "Calendar access is off for BloodyNotch." } else { "Your next events can wait here." }, .Fixed { pt: col }, .Hug, text_st(ink_2(), font(12.0), mut v))
+                v.text_box("why", if s.day.access == 2 { "Calendar access is off for BloodyNotch." } else { "Your next events show here." }, .Fixed { pt: col }, .Hug, text_st(ink_2(), font(12.0), mut v))
                 v.spacer("g", .Fill, .Fixed { pt: 4.0 })
                 pill("allow", "", if s.day.access == 2 { "Open Settings" } else { "Show my calendar" }, .Quiet, Msg.AllowDay, mut v)
             } else {
@@ -165,7 +166,7 @@ priv fn draw_plan(s: State, i: u64, w: f32, mut v: ui.View<Msg>) {
     v.row_at("plan", i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 31.0 }, gap: 8.0, align: .Center }) { mut v =>
         if p.todo {
             let ring = v.style(ui.Style { border_w: 1.5, border: .Some(ui.Color.from_rgb(p.color.to_u32(), 1.0)), hover_bg: .Some(ui.Color.from_rgb(p.color.to_u32(), 1.0)), corners: ui.CornerShape.Circle })
-            v.row("tick", ui.Box { w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 13.0 }, style: ring }) { mut v => v.on_click(Msg.Tickoff { n: i }) }
+            v.row("tick", ui.Box { w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 13.0 }, style: ring }) { mut v => v.on_click(Msg.Tickoff { n: i }); v.describe_click_label("Complete ${p.title}") }
         } else {
             v.row("bar", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 26.0 }, style: bar }) { mut _v => }
         }
@@ -244,6 +245,7 @@ priv fn draw_hole(s: State, w: f32, mut v: ui.View<Msg>) {
         v.col_at("cell", i, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x - 21.0, top: y } }) { mut v =>
             v.row("hit", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fixed { pt: 42.0 }, align: .Center, justify: .Center }) { mut v =>
                 v.on_click(Msg.Call { wid: s.items[i].win.wid })
+                v.describe_click_label("Bring ${s.items[i].win.app} back")
                 app_icon("ic", s.items[i].win.path, 40.0, mut v)
             }
         }
@@ -348,6 +350,7 @@ priv fn draw_filed(s: State, i: u64, mut v: ui.View<Msg>) {
                 let off = v.style(ui.Style { bg: .Some(surf(0.24)), hover_bg: .Some(blood(1.0)), corners: ui.CornerShape.Circle })
                 v.row("off", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: off }) { mut v =>
                     v.on_click(Msg.DropFile { id: f.id })
+                    v.describe_click_label("Take ${f.name} off the shelf")
                     symbol("ic", "xmark", 7.5, ink(), mut v)
                 }
             }

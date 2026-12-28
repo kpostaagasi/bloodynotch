@@ -49,11 +49,11 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 <td valign="top"><b>Back when it's done.</b> Swallow a terminal and press 7. It climbs out when the command finishes or the agent stops. Keys 1 to 6 are times, 8 waits for an app to open.</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/pulse.webp" alt="A heartbeat beside the notch goes flat, and the notch says Codex is waiting. The open notch shows a heart monitor for each of three agents, two of them beating."></td>
+<td width="50%"><img src="docs/pulse.webp" alt="A heartbeat beside the notch goes flat and runs together into a drop with a check, and the notch says Codex is waiting. The open notch shows a heart monitor for each of three agents, two of them beating."></td>
 <td width="50%"><img src="docs/vampires.png" alt="Blood vessels run from the battery into four app icons, thickest into the one that uses the most power"></td>
 </tr>
 <tr>
-<td valign="top"><b>Pulse.</b> Every AI agent in your terminals gets a heart monitor. The beats are real, one for each second its screen moved. A flat line means it's waiting for you. Nothing to set up.</td>
+<td valign="top"><b>Pulse.</b> Every AI agent in your terminals gets a heart monitor. The beats are real, one for each second its screen moved. When it stops, the line runs together into a drop with a check: your turn. Nothing to set up.</td>
 <td valign="top"><b>Vampires.</b> Click the charge to see which apps drink your battery right now, in watts. Point at one and drive a stake through it.</td>
 </tr>
 <tr>
@@ -79,7 +79,7 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 </tr>
 <tr>
 <td width="50%"><img src="docs/shelf.webp" alt="Two files are dragged into the notch, which fills with blood as they come near. One is dragged out again onto the desktop."></td>
-<td width="50%"><img src="docs/closed.png" alt="Eight closed notches showing music, a heartbeat, a flat line, volume, focus time, the next window, a meeting and the charge"></td>
+<td width="50%"><img src="docs/closed.png" alt="Eight closed notches showing music, a heartbeat, a drop with a check, volume, focus time, the next window, a meeting and the charge"></td>
 </tr>
 <tr>
 <td valign="top"><b>Shelf.</b> Drag files onto the notch and they wait there, even after a restart. Drag them out again, or send the lot with AirDrop.</td>
@@ -220,7 +220,7 @@ You need Blood 0.0.25 and the Xcode Command Line Tools.
 ```sh
 git clone https://github.com/kpostaagasi/bloodynotch && cd bloodynotch
 blood pkg fetch
-blood test             # 103 tests; your windows are not touched
+blood test             # 105 tests; your windows are not touched
 ./tools/install.sh     # builds, signs and copies to ~/Applications
 ```
 

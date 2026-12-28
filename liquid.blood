@@ -79,8 +79,14 @@ priv fn paint_drop(mut c: ui.canvas.Ctx, cx: f32, top: f32, h: f32, level: f32, 
 
 priv fn drop_shape(mut c: ui.canvas.Ctx, cx: f32, top: f32, h: f32, ink: ui.Color) {
     let r = h / DROP_TALL
-    let cy = top + h - r
+    drop_body(mut c, cx, top + h - r, r, h - r, ink)
+}
+
+/// A drop whose tip stands `tall` above the middle of its round part, which has the radius `r`.
+priv fn drop_body(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, tall: f32, ink: ui.Color) {
     c.arc(pt(cx, cy), r / 2.0, 0.0, TAU, flat(r, ink))
+    if tall <= r { return }
+    let top = cy - tall
     // From the tip each side leans out and arrives upright at the round part's widest line.
     let n: u64 = 12
     let low = pt(cx, cy + r * 0.3)
@@ -95,6 +101,13 @@ priv fn drop_shape(mut c: ui.canvas.Ctx, cx: f32, top: f32, h: f32, ink: ui.Colo
             c.tri_solid(low, p, q, ink, 0u32)
             c.line(p, q, edge)
         }
+        if tall < r * 1.85 {
+            // Straight from the tip to where it touches the round part, so a short tip has no shoulders.
+            let q = r / tall
+            let touch = pt(cx + dir * r * std.f32.sqrt(1.0 - q * q), cy - r * q)
+            c.tri_solid(pt(cx, cy), pt(cx, top), touch, ink, 0u32)
+            c.line(pt(cx, top + 0.5), touch, edge)
+        }
     }
     c.line(pt(cx, top + 1.0), pt(cx, cy), stroke(std.num.min(1.2, r * 0.25), ink))
 }
@@ -104,6 +117,56 @@ priv fn flank(cx: f32, top: f32, cy: f32, r: f32, u: f32) -> ui.canvas.Pt {
     let v = 1.0 - u
     let tall = cy - top
     pt(cx + r * (3.0 * v * u * u + u * u * u) * 0.985, top + 0.5 + (tall - 0.5) * (3.0 * v * u * u * 0.64 + u * u * u))
+}
+
+/// How long the mark of finished work takes to form, in milliseconds, and when its check begins.
+pub const DONE_MS: i64 = 940
+pub const DONE_CHECK: i64 = 620
+
+/// Runs from 0 to 1, a little past it and back.
+priv fn overshoot(u: f32, by: f32) -> f32 {
+    let v = u - 1.0
+    1.0 + (by + 1.0) * v * v * v + by * v * v
+}
+
+/// An agent has finished, `ms` ago: its flat line runs together into a bead, the bead becomes a
+/// drop, and the drop gets a check. `w` and `h` are the room beside the notch.
+priv fn paint_done(mut c: ui.canvas.Ctx, w: f32, h: f32, ms: i64) {
+    let z = std.f32.min(1.0, h / 32.0)
+    let t = ms.to_f32()
+    let cx = w / 2.0
+    let pull = ui.clamp01(t / 440.0)
+    // It begins where the monitor has left its line.
+    let y = h * 0.60 + (h / 2.0 + 2.9 * z - h * 0.60) * pull
+    let r = 7.2 * z * overshoot(ui.clamp01((t - 60.0) / 440.0), 1.4)
+    if pull < 1.0 {
+        let half = 0.8 + 0.7 * pull
+        for side in 0..2u64 {
+            let dir: f32 = if side == 0 { -1.0 } else { 1.0 }
+            let end = (if side == 0 { cx - 5.0 } else { w - 9.0 - cx }) * (1.0 - pull * pull)
+            c.line(pt(cx, y), pt(cx + dir * end, y), stroke(2.0 * half, blood(1.0)))
+            if r < half + 0.2 || end < r { continue }
+            // The neck is an arc of radius `f` that touches both the bead and the line. A round dab
+            // touches that arc when its radius is the distance to the arc's middle less `f`.
+            let f = std.f32.min(1.5 * r, (end * end - r * r + half * half) / (2.0 * (r - half)))
+            let far = std.f32.sqrt((r + f) * (r + f) - (half + f) * (half + f))
+            for k in 1..15u64 {
+                let x = far * k.to_f32() / 15.0
+                let fat = std.f32.sqrt((far - x) * (far - x) + (half + f) * (half + f)) - f
+                c.line(pt(cx + dir * x, y), pt(cx + dir * (x + 0.05), y), stroke(2.0 * fat, blood(1.0)))
+            }
+        }
+    }
+    if r > 0.3 { drop_body(mut c, cx, y, r, r + 6.3 * z * overshoot(ui.clamp01((t - 350.0) / 340.0), 2.2), blood(1.0)) }
+    let k = ui.clamp01((t - DONE_CHECK.to_f32()) / 300.0)
+    if k <= 0.0 { return }
+    // One stroke after the other, 3.6 and 7.2 points long.
+    let way = k * k * (3.0 - 2.0 * k) * 10.8
+    let down = ui.clamp01(way / 3.6)
+    let up = ui.clamp01((way - 3.6) / 7.2)
+    let pen = stroke(1.9 * z, cream(1.0))
+    c.line(pt(cx - 3.5 * z, y + 0.15 * z), pt(cx + (2.6 * down - 3.5) * z, y + (0.15 + 2.55 * down) * z), pen)
+    if up > 0.0 { c.line(pt(cx - 0.9 * z, y + 2.7 * z), pt(cx + (4.7 * up - 0.9) * z, y + (2.7 - 5.4 * up) * z), pen) }
 }
 
 /// The concave corner where something hanging from the screen edge meets it. `x` is the side of

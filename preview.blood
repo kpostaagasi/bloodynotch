@@ -90,7 +90,11 @@ priv fn scene(name: str) -> State {
         else if name == "wing_soon" { s.day = demo_day(DEMO_NOW - 300) }
         else if name == "wing_pulse" { s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 0)]; s.ms += 640 }
         else if name == "wing_pulses" { s.lives = demo_lives(); s.lives[1].unseen = false; s.track = demo_track(); s.ms += 640 }
-        else if name == "wing_flat" { s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 20)] }
+        else if name.starts_with("wing_done") {
+            // The number is the moment, in milliseconds.
+            s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 20)]
+            s.done_from = s.ms - (std.num.parse_i64(name[9..]) ?? 9_000)
+        }
         else if name.starts_with("wing_bleed") {
             // The number is the moment, in milliseconds.
             s.heat = if name == "wing_bleed3000" { 3 } else { 2 }
@@ -230,7 +234,7 @@ pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
         "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
         "set0", "set1", "set2", "set3", "set4", "set5", "set5_quiet", "set5_found", "set5_load", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
         "hello0", "hello1", "hello2", "hello3", "lip", "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon",
-        "wing_pulse", "wing_pulses", "wing_flat", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed2500", "wing_bleed3000", "wing_mouth", "peek", "peek_device",
+        "wing_pulse", "wing_pulses", "wing_done", "wing_done150", "wing_done250", "wing_done400", "wing_done760", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed2500", "wing_bleed3000", "wing_mouth", "peek", "peek_device",
     ]
     let bad: u8 = 0
     for i in 0..names.len() { if !shoot(names[i], out) { bad = 1 } }

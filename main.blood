@@ -705,6 +705,8 @@ priv fn flatline(mut s: State, id: str, worked: bool) needs { Mac } {
     if !worked || !l.agent || ran < WORTH_TELLING || (l.pid != 0 && l.pid == s.front && l.here) { return }
     let name = l.name.clone()
     let place = l.place.clone()
+    // While the mark is there already, another agent only gets it a new check.
+    s.done_from = if flatlined(s) > 0 { s.ms - DONE_CHECK } else { s.ms }
     s.lives[i].unseen = true
     if s.phase is .Idle { peek(mut s, "waveform.path.ecg", "${name} is waiting", place) }
     if s.settings.flat_sound { let _ = Mac.send("tone", "") }

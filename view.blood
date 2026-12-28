@@ -192,12 +192,7 @@ priv fn draw_right(s: State, kind: Wing, side: f32, mut v: ui.View<Msg>) {
             v.text("n", if left <= 0 { "now" } else { "${(left + 59) / 60} min" }, cap_st(ink(), font(12.0, ui.FACE_SEMIBOLD), mut v))
         }
         .Focus => v.text("n", mmss(focus_left(s)), num)
-        .Flat => v.canvas_static("f", ui.Size { w: side, h: s.geo.notch_h }) { mut c =>
-            // The line has run out; a last drop hangs from its end.
-            let y = s.geo.notch_h * 0.5
-            c.line(pt(6.0, y), pt(side - 16.0, y), stroke(2.0, fresh(1.0)))
-            paint_drop(mut c, side - 14.0, y - 5.0, 12.0, 1.0, fresh(1.0), fresh(1.0))
-        }
+        .Flat => v.canvas_static("f", ui.Size { w: side, h: s.geo.notch_h }) { mut c => paint_done(mut c, side, s.geo.notch_h, s.ms - s.done_from) }
         .Pulse => {
             let beats = all_beats(s)
             v.canvas("p", ui.Size { w: side - 10.0, h: s.geo.notch_h }) { mut c, _ => paint_trace(mut c, side - 14.0, s.geo.notch_h * 0.60, s.geo.notch_h * 0.36, 1.6, SWEEP_WING, beats, s.ms) }

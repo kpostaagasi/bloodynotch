@@ -227,6 +227,8 @@ pub struct State {
     pub cur_life: Vital = Vital {}
     pub drain: Drain = Drain {}
     pub drain_seen: bool = false
+    /// When the mark beside the notch began to form because an agent had finished.
+    pub done_from: i64 = 0
     /// When the first of them showed up, and the way the blood in each vessel has come since.
     pub drunk_from: i64 = 0
     pub flowed: Vec<f32> = [0.0, 17.0, 34.0, 8.0]
@@ -434,6 +436,9 @@ pub fn showing_level(s: State) -> bool { s.ms < s.level_until }
 pub fn flashing(s: State) -> bool { s.now.secs < s.flash_until }
 pub fn peeking(s: State) -> bool { s.ms < s.peek_until }
 
+/// Whether the mark of finished work is still taking shape.
+pub fn finishing(s: State) -> bool { flatlined(s) > 0 && s.ms - s.done_from < DONE_MS }
+
 /// Whether something is moving, so the panel needs a frame at a time.
 pub fn alive(s: State) -> bool {
     match s.phase {
@@ -443,7 +448,7 @@ pub fn alive(s: State) -> bool {
                 || (s.page is .Vampires && !s.drain.apps.is_empty()) || (s.page is .Pulse && tracing(s, SWEEP.to_i64() + 1))
         }
         .Onboarding => true
-        .Idle => showing_level(s) || peeking(s) || s.lid.lean() > 0.03
+        .Idle => showing_level(s) || peeking(s) || finishing(s) || s.lid.lean() > 0.03
         _ => false
     }
 }

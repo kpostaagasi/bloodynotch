@@ -567,6 +567,34 @@ test "a flat line waits until somebody looks" {
     }
 }
 
+/// One look at two agents. Each has drawn something until its `end`, in seconds.
+priv fn say_two(mut s: State, sec: i64, end_a: i64, end_b: i64) needs { Mac, std.sys.Fs } {
+    s.ms = 1_000_000_000 + sec * 1_000
+    s.now.secs = s.ms / 1_000
+    let a = 1_000_000_000 + std.num.min(sec, end_a) * 1_000
+    let b = 1_000_000_000 + std.num.min(sec, end_b) * 1_000
+    event(mut s, "pulse:[{\"id\":\"ttys003\",\"name\":\"claude\",\"pid\":77,\"wrote\":${a}},{\"id\":\"ttys004\",\"name\":\"codex\",\"pid\":78,\"wrote\":${b}}]")
+}
+
+test "the line becomes a drop once, and another agent only gets it a new check" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        for k in 0..25i64 { say_two(mut s, k, 19, 60) }
+        assert flatlined(s) == 1 && s.done_from == s.ms && finishing(s) && alive(s)
+        s.ms += DONE_MS
+        assert !finishing(s)
+        for k in 26..66i64 { say_two(mut s, k, 19, 60) }
+        assert flatlined(s) == 2 && s.done_from == s.ms - DONE_CHECK && finishing(s)
+        s.ms += 10_000
+        assert !alive(s) && wing(s) is .Flat
+    }
+}
+
+test "what goes past its goal still starts and ends where it should" {
+    assert std.f32.abs(overshoot(0.0, 1.4)) < 0.001 && std.f32.abs(overshoot(1.0, 1.4) - 1.0) < 0.001
+    assert overshoot(0.75, 1.4) > 1.02 && overshoot(0.75, 1.4) < 1.15
+}
+
 test "an agent you are looking at says nothing, and going there counts as looking" {
     provide { CalmMac, std.sys.MemFs } {
         let s = rested()

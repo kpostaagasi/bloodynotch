@@ -79,7 +79,7 @@ test "the calendar day is right around month ends" {
 }
 
 test "a long file name keeps its ending" {
-    assert short_name("Quarterly review.pdf", 14) == "Quarterl….pdf"
+    assert short_name("Quarterly review.pdf", 14) == "Quarterl…w.pdf"
     assert short_name("a.pdf", 14) == "a.pdf"
     assert letters(short_name("Çok uzun bir dosya adı.key", 12)) == 12
 }

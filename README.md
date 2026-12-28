@@ -50,7 +50,7 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 </tr>
 <tr>
 <td width="50%"><img src="docs/pulse.webp" alt="A heartbeat beside the notch goes flat, and the notch says Codex is waiting. The open notch shows a heart monitor for each of three agents, two of them beating."></td>
-<td width="50%"><img src="docs/vampires.png" alt="Blood drips from the battery into four app icons, thickest into the one that uses the most power"></td>
+<td width="50%"><img src="docs/vampires.png" alt="Blood vessels run from the battery into four app icons, thickest into the one that uses the most power"></td>
 </tr>
 <tr>
 <td valign="top"><b>Pulse.</b> Every AI agent in your terminals gets a heart monitor. The beats are real, one for each second its screen moved. A flat line means it's waiting for you. Nothing to set up.</td>

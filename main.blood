@@ -1067,7 +1067,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     // Liquid that only drifts needs fewer frames; springs draw theirs whenever they move.
     let slow = s.phase is .Open && s.page is .Now | .Pulse | .Vampires
     if alive(s) { sh.every("frame", std.time.millis(if slow { 33 } else { 16 }), .Frame) }
-    else if s.phase is .Idle && wing(s) is .Pulse { sh.every("beat", std.time.millis(90), .Frame) }
+    else if s.phase is .Idle && wing(s) is .Pulse { sh.every("beat", std.time.millis(60), .Frame) }
     else if s.phase is .Idle && wing(s) is .Music { sh.every("drip", std.time.millis(40), .Frame) }
     if bleeding(s) { sh.every("bleed", std.time.millis(if drop_at(s) >= 0 { 33 } else { 200 }), .Frame) }
     if !(s.phase is .Idle) || !s.items.is_empty() || flashing(s) || soon(s) is .Some { sh.every("tick", std.time.millis(1_000), .Tick) }

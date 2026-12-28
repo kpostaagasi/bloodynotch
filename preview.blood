@@ -226,7 +226,7 @@ pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
         "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_ac", "vampires_none",
         "set0", "set1", "set2", "set3", "set4", "set5", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
         "hello0", "hello1", "hello2", "hello3", "lip", "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon",
-        "wing_pulse", "wing_pulses", "wing_flat", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed3000", "wing_mouth", "peek", "peek_device",
+        "wing_pulse", "wing_pulses", "wing_flat", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed2500", "wing_bleed3000", "wing_mouth", "peek", "peek_device",
     ]
     let bad: u8 = 0
     for i in 0..names.len() { if !shoot(names[i], out) { bad = 1 } }

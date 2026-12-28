@@ -116,6 +116,7 @@ priv fn enter(mut s: State, p: Phase) needs { Mac } {
         if s.t > 900.0 { s.t = 0.0 }
         // Nothing is found hanging in the air when a panel closes.
         s.bled_from = std.num.max(s.bled_from, s.ms + 500)
+        mention(mut s)
     }
     fit_area(mut s)
     sync_page(mut s)
@@ -135,12 +136,21 @@ priv fn flash(mut s: State, icon: str, text: str) {
     s.flash_until = s.now.secs + 5
 }
 
+/// Says once that there is a new version, as soon as the notch is free.
+priv fn mention(mut s: State) {
+    if !s.news.unsaid() || !(s.phase is .Idle) || s.full { return }
+    s.news.told = s.news.version.clone()
+    peek(mut s, "arrow.down.circle.fill", "BloodyNotch ${s.news.version} is out", "")
+    s.peek_news = true
+}
+
 /// Shows one line under the notch for a moment.
 priv fn peek(mut s: State, icon: str, text: str, sub: str) {
     s.peek_icon = icon.clone()
     s.peek_text = text.clone()
     s.peek_sub = sub.clone()
     s.peek_until = s.ms + PEEK_MS
+    s.peek_news = false
 }
 
 /// Tells the bridge which of its parts to run, when that has changed.
@@ -161,6 +171,11 @@ priv fn apply(mut s: State) needs { Mac } {
 /// Opens the panel on the page the closed notch was talking about.
 priv fn open(mut s: State) needs { Mac, std.sys.Fs } {
     drop_returned(mut s)
+    if s.peek_news && peeking(s) {
+        s.stab = ABOUT
+        enter(mut s, .Settings)
+        return
+    }
     match wing(s) {
         .Music | .Soon => s.page = .Now
         .Held | .Focus => s.page = .Pool
@@ -741,6 +756,10 @@ priv fn news(mut s: State, e: str) {
         s.tasks_access = d.access
         s.tasks = d.plans.clone()
     }
+    else if e.starts_with("update:") {
+        s.news.hear(e[7..])
+        mention(mut s)
+    }
     else if e.starts_with("heat:") {
         let was = s.heat
         s.heat = std.num.parse_u64(e[5..]) ?? 0
@@ -817,6 +836,7 @@ pub fn flip(mut s: State, which: u64) {
         9 => { s.settings.agents = !s.settings.agents; if s.page is .Pulse { s.page = .Now } }
         10 => s.settings.flat_sound = !s.settings.flat_sound
         11 => s.settings.tilt = !s.settings.tilt
+        13 => s.settings.updates = !s.settings.updates
         _ => { s.settings.bleed = !s.settings.bleed; s.sample = s.settings.bleed }
     }
 }
@@ -975,6 +995,7 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             flip(mut s, which)
             save_settings(s)
             apply(mut s)
+            if which == 13 { let _ = Mac.send("updates", if s.settings.updates { "1" } else { "0" }) }
             if which == 3 && s.settings.reminders { let _ = Mac.send("askday", "reminders") }
         }
         .CycleHotkey => {
@@ -1019,6 +1040,8 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             enter(mut s, .Idle)
         }
         .Home => { let _ = Mac.send("open", HOME_URL) }
+        .LookForUpdate => { let _ = Mac.send("look", "0") }
+        .TakeUpdate => { let _ = Mac.send("look", "1") }
         .Quit => {
             // Nothing stays hidden behind an app that is no longer running. The front one goes last.
             let j: u64 = s.items.len()
@@ -1172,6 +1195,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
             let _ = Mac.send("names", "${agent_programs()}|${WINDOWS_TO_ELSEWHERE}|${AGENT_APPS}")
             apply(mut s)
             watch(s)
+            let _ = Mac.send("updates", if s.settings.updates { "1" } else { "0" })
             for f in s.shelf { let _ = Mac.send("thumb", "${f.id}:${f.path}") }
             if !s.settings.onboarded { s.step = 0; enter(mut s, .Onboarding) }
             r.wake_now()

@@ -104,7 +104,10 @@ priv fn scene(name: str) -> State {
     }
     if name.starts_with("set") {
         s.phase = .Settings
-        s.stab = std.num.parse_u64(name[3..]) ?? 0
+        s.stab = std.num.parse_u64(name[3..4]) ?? 0
+        if name.ends_with("_quiet") { s.news.hear("ready") }
+        if name.ends_with("_found") { s.news.hear("found 0.6.0") }
+        if name.ends_with("_load") { s.news.hear("found 0.6.0"); s.news.hear("loading 42") }
         s.lid.angle = 109.0
         s.settings.ignore = [Ignored { bundle: "a", app: "Terminal", path: "/System/Applications/Utilities/Terminal.app" }, Ignored { bundle: "b", app: "Freeform", path: "/System/Applications/Freeform.app" }]
         return s
@@ -225,7 +228,7 @@ pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
     let names: Vec<str> = [
         "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop",
         "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
-        "set0", "set1", "set2", "set3", "set4", "set5", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
+        "set0", "set1", "set2", "set3", "set4", "set5", "set5_quiet", "set5_found", "set5_load", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
         "hello0", "hello1", "hello2", "hello3", "lip", "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon",
         "wing_pulse", "wing_pulses", "wing_flat", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed2500", "wing_bleed3000", "wing_mouth", "peek", "peek_device",
     ]

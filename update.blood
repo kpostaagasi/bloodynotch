@@ -1,0 +1,77 @@
+/// New versions of the app: what is known about them, and how the notch says so.
+namespace bloodynotch
+
+@derive(Copy, Eq, std.Show)
+pub enum Step {
+    /// This copy was built from source and does not update itself.
+    Never
+    /// Nothing asked yet.
+    Quiet
+    Checking
+    Latest
+    Found
+    Loading
+    Installing
+    Failed
+}
+
+pub struct News {
+    pub step: Step = .Never
+    /// The version on offer.
+    pub version: str = ""
+    pub percent: u64 = 0
+    /// The version the notch has already mentioned.
+    pub told: str = ""
+}
+
+/// Takes in what the bridge reports, such as "found 0.6.0" or "loading 42".
+pub fn News.hear(mut n: News, what: str) {
+    if what == "ready" { if n.step is .Never { n.step = .Quiet } }
+    else if what == "checking" { if !(n.step is .Loading) { n.step = .Checking } }
+    else if what == "latest" { n.step = .Latest }
+    else if what == "failed" { n.step = .Failed }
+    else if what == "installing" { n.step = .Installing }
+    else if what.starts_with("found ") { n.step = .Found; n.version = "${what[6..]}" }
+    else if what.starts_with("loading ") { n.step = .Loading; n.percent = std.num.parse_u64(what[8..]) ?? 0 }
+}
+
+/// Whether a new version waits for a click.
+pub fn News.waits(n: News) -> bool { n.step is .Found | .Loading | .Installing }
+
+/// Whether it is still worth a line under the notch.
+pub fn News.unsaid(n: News) -> bool { n.step is .Found && n.told != n.version }
+
+/// One line about the state of things.
+priv fn news_text(n: News) -> str {
+    match n.step {
+        .Never => "Built from source, so it doesn't update itself."
+        .Quiet => "Looks on GitHub once a day and asks before it installs."
+        .Checking => "Looking on GitHub."
+        .Latest => "This is the newest version."
+        .Found => "Your windows come back first, then it restarts."
+        .Loading => "Fetching ${n.version}, ${n.percent} %."
+        .Installing => "Installing ${n.version}. The notch is back in a moment."
+        .Failed => "That didn't work. Try again in a while."
+    }
+}
+
+/// Below the name in Settings, About.
+priv fn draw_news(s: State, w: f32, mut v: ui.View<Msg>) {
+    let n = s.news
+    if n.step is .Never {
+        v.row("src", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 40.0 }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.text("t", news_text(n), text_st(ink_2(), font(11.0), mut v))
+        }
+        return
+    }
+    pref("updates", "Look for updates", news_text(n), s.settings.updates, w, Msg.Flip { which: 13 }, mut v)
+}
+
+/// The button beside "Open on GitHub", when there is something to do.
+priv fn draw_news_button(n: News, mut v: ui.View<Msg>) {
+    match n.step {
+        .Quiet | .Latest | .Failed => pill("look", "", "Check for updates", .Quiet, Msg.LookForUpdate, mut v)
+        .Found => pill("take", "", "Update to ${n.version}", .Red, Msg.TakeUpdate, mut v)
+        _ => {}
+    }
+}

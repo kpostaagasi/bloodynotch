@@ -36,7 +36,7 @@ pub service Mac {
     fn login_wanted() -> u64
     /// Everything with a name and one argument: "seek", "volume", "output", "open", "thumb", "carry",
     /// "forget", "airdrop", "awake", "mirror", "askday", "done", "go", "prime", "away", "back", "names", "watch", "front", "quit",
-    /// "attach", "drain", "tone", "tasks", "ransom", "floor", and "run" with the parts to keep running.
+    /// "attach", "drain", "tone", "tasks", "ransom", "floor", "updates", "look", and "run" with the parts to keep running.
     fn send(cmd: [u8], arg: [u8]) -> u64
     /// The terminal or app behind a window of process `pid`, as one `Vital`.
     fn life_behind(pid: u64, mut out: [u8]) -> u64

@@ -1,0 +1,60 @@
+/// How the notch learns about a new version, and how it says so.
+namespace bloodynotch
+
+test "a copy built from source knows of no updates" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        assert s.news.step is .Never && !s.news.waits()
+        event(mut s, "update:ready")
+        assert s.news.step is .Quiet
+    }
+}
+
+test "a new version is mentioned once, and a click then leads to it" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        event(mut s, "update:ready")
+        event(mut s, "update:found 0.6.0")
+        assert s.news.waits() && s.news.version == "0.6.0"
+        assert peeking(s) && s.peek_text == "BloodyNotch 0.6.0 is out"
+        // Whoever goes to the notch now wants to see it.
+        event(mut s, "enter")
+        assert s.phase is .Settings && s.stab == ABOUT
+        enter(mut s, .Idle)
+        s.ms += 60_000
+        // The check of the next day finds the same one.
+        event(mut s, "update:found 0.6.0")
+        assert !peeking(s)
+        event(mut s, "enter")
+        assert s.phase is .Open
+        enter(mut s, .Idle)
+        event(mut s, "update:found 0.7.0")
+        assert peeking(s) && s.peek_text == "BloodyNotch 0.7.0 is out"
+    }
+}
+
+test "a new version waits until the notch is free" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        event(mut s, "enter")
+        event(mut s, "update:found 0.6.0")
+        assert !peeking(s) && s.news.unsaid()
+        enter(mut s, .Idle)
+        assert peeking(s) && !s.news.unsaid()
+    }
+}
+
+test "the way from the click to the restart" {
+    let n = News {}
+    for what in ["ready", "checking", "found 0.6.0", "loading 0", "loading 42"] { n.hear(what) }
+    assert n.step is .Loading && n.percent == 42
+    // Sparkle looks once more after the click; the bar stays.
+    n.hear("checking")
+    assert n.step is .Loading
+    n.hear("installing")
+    assert n.step is .Installing && n.waits()
+    n.hear("failed")
+    assert n.step is .Failed && !n.waits()
+}

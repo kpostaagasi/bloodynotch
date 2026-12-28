@@ -67,3 +67,9 @@ void drain_stake(pid_t pid);
 void heat_watch(void);
 void find_floors(NSArray<NSNumber *> *question);
 void flat_tone(void);
+
+/// Starts looking for new versions, once a day if `daily`. Does nothing in a build without a feed.
+/// Sends `update:` with "ready", "checking", "latest", "found <version>", "loading <percent>",
+/// "installing" or "failed".
+void update_run(BOOL daily);
+void update_look(BOOL take);

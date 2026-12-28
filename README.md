@@ -23,7 +23,7 @@ There's an angle sensor in the hinge of your MacBook. Dip the lid a little and e
 
 Notch apps usually do one thing each, and you can only run one of them. BloodyNotch does the everyday jobs in one native app: music, your day, files, volume and brightness. It also keeps an eye on your coding agents.
 
-It's free, notarized by Apple, and has no network code.
+It's free, notarized by Apple, and goes online for one thing only: asking GitHub for a new version. You can switch that off.
 
 ## Install
 
@@ -154,7 +154,15 @@ They are the processor energy macOS counts for an app and its helpers. The displ
 <details>
 <summary><b>Does it send anything anywhere?</b></summary>
 
-No. There is no network code in the app. It keeps its settings, the list of held windows and the shelf in `~/Library/Application Support/BloodyNotch`.
+Nothing about you or your Mac's content. Once a day the app you download asks GitHub whether there is a new version, and it fetches one only after you click. That request looks like any download: GitHub sees your IP address and the version you run. Switch it off under Settings, About. A copy you build yourself has no updater and never goes online.
+
+It keeps its settings, the list of held windows and the shelf in `~/Library/Application Support/BloodyNotch`.
+</details>
+
+<details>
+<summary><b>How does it update?</b></summary>
+
+The notch mentions a new version once, and Settings, About has a button for it. One click fetches it, checks its signature, brings your windows back and restarts the app. Your settings and permissions stay. Updates come through [Sparkle](https://sparkle-project.org), so `brew upgrade` leaves the app alone. Versions up to 0.4.0 can't do this yet and have to be replaced once by hand or with `brew upgrade --cask bloodynotch`.
 </details>
 
 <details>
@@ -198,6 +206,7 @@ The app is written in [Blood](https://github.com/anomalyco/blood), a young syste
 |---|---|
 | [`main.blood`](main.blood), [`model.blood`](model.blood) | State, phases and the event loop |
 | [`items.blood`](items.blood) | Return times and countdowns |
+| [`update.blood`](update.blood) | New versions |
 | [`warp.blood`](warp.blood) | The fall, as a grid of points |
 | [`pulse.blood`](pulse.blood), [`tilt.blood`](tilt.blood), [`vampires.blood`](vampires.blood), [`nosebleed.blood`](nosebleed.blood) | The tricks |
 | [`view.blood`](view.blood), [`pages.blood`](pages.blood) | Everything drawn in the notch |
@@ -211,7 +220,7 @@ You need Blood 0.0.25 and the Xcode Command Line Tools.
 ```sh
 git clone https://github.com/kpostaagasi/bloodynotch && cd bloodynotch
 blood pkg fetch
-blood test             # 99 tests; your windows are not touched
+blood test             # 103 tests; your windows are not touched
 ./tools/install.sh     # builds, signs and copies to ~/Applications
 ```
 

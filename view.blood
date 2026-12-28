@@ -16,6 +16,9 @@ const LEVEL_H: f32 = 19.0
 const R_PANEL: f32 = 26.0
 /// How far the panel's top corners flow out along the screen edge.
 const FLARE: f32 = 14.0
+/// The section of the settings that tells about the app.
+const ABOUT: u64 = 5
+
 pub const APP_VERSION: str = "0.5.0"
 
 pub fn body_h(_s: State) -> f32 { PAGE_H }
@@ -323,7 +326,7 @@ priv fn draw_header(s: State, settings: bool, mut v: ui.View<Msg>) {
             }
             dot_button("mirror", "web.camera.fill", "Mirror", 26.0, 14.0, s.side is .Mirror && s.page is .Now && !settings, Msg.Beside { side: if s.side is .Mirror { .Agenda } else { .Mirror } }, mut v)
             dot_button("awake", "cup.and.saucer.fill", awake, 26.0, 14.0, s.awake, Msg.Awake, mut v)
-            dot_button("gear", "gearshape.fill", "Settings", 26.0, 13.0, settings, Msg.Settings, mut v)
+            dot_button("gear", "gearshape.fill", if s.news.waits() { "Settings, with a new version" } else { "Settings" }, 26.0, 13.0, settings || s.news.waits(), Msg.Settings, mut v)
         }
     }
 }
@@ -414,7 +417,7 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
             section(TRICKS, "Tricks", s.stab == TRICKS, mut v)
             section(3, "Shortcuts", s.stab == 3, mut v)
             section(4, "Ignored", s.stab == 4, mut v)
-            section(5, "About", s.stab == 5, mut v)
+            section(ABOUT, "About", s.stab == ABOUT, mut v)
         }
         v.col("main", ui.Box { w: .Fixed { pt: col }, gap: 0.0 }) { mut v =>
             if s.stab == 0 {
@@ -457,7 +460,7 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
             } else if s.stab == 4 {
                 draw_ignored(s, col, mut v)
             } else {
-                draw_about(col, mut v)
+                draw_about(s, col, mut v)
             }
         }
     }
@@ -491,16 +494,21 @@ priv fn draw_ignored(s: State, w: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn draw_about(w: f32, mut v: ui.View<Msg>) {
+priv fn draw_about(s: State, w: f32, mut v: ui.View<Msg>) {
     v.row("about", ui.Box { w: .Fixed { pt: w }, gap: 20.0, align: .Center, pad: ui.Insets { left: 8.0, top: 14.0 } }) { mut v =>
         v.canvas_static("mark", ui.Size { w: 72.0, h: 92.0 }) { mut c => paint_drop(mut c, 36.0, 1.0, 90.0, 1.0, blood(1.0), blood(1.0)) }
         v.col("say", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
             v.text("n", "BloodyNotch ${APP_VERSION}", text_st(ink(), font(15.0, ui.FACE_SEMIBOLD), mut v))
             v.text("d", "One notch for everything, written in Blood.", text_st(ink_2(), font(12.0), mut v))
             v.spacer("g", .Fill, .Fixed { pt: 6.0 })
-            pill("home", "", "Open on GitHub", .Red, Msg.Home, mut v)
+            v.row("do", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                draw_news_button(s.news, mut v)
+                pill("home", "", "Open on GitHub", if s.news.step is .Never { .Red } else { .Quiet }, Msg.Home, mut v)
+            }
         }
     }
+    v.spacer("g", .Fill, .Fixed { pt: 12.0 })
+    draw_news(s, w, mut v)
 }
 
 // ---------------------------------------------------------------- cards

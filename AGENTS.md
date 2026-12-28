@@ -8,7 +8,7 @@ A macOS notch app written in [Blood](https://github.com/anomalyco/blood), with O
 - `model.blood`: the app's state and what follows from it. `items.blood`: held windows and their return times.
 - `view.blood`, `pages.blood`: what is drawn. `theme.blood`: colours, type and shared controls. `liquid.blood`: everything red.
 - `warp.blood`: the mesh a falling window follows.
-- `pulse.blood`: which agents are at work, told from terminals that move, and their heart monitor. `tilt.blood`: when a dip of the lid pours. `vampires.blood`: who uses the battery, and the nosebleed.
+- `pulse.blood`: which agents are at work, told from terminals that move, and their heart monitor. `tilt.blood`: when a dip of the lid pours. `vampires.blood`: who uses the battery. `nosebleed.blood`: the drop under a hot notch, as an outline that is filled in rows.
 - `bridge.blood` declares the `Mac` service, `native/` implements it.
 
 ## Rules

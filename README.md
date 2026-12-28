@@ -58,11 +58,11 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 </tr>
 <tr>
 <td width="50%"><img src="docs/ransom.png" alt="The notch says: First, send the invoice. That was the deal."></td>
-<td width="50%"><img src="docs/nosebleed.png" alt="A closed notch with a drop of blood falling from it"></td>
+<td width="50%"><img src="docs/nosebleed.webp" alt="A drop of blood wells up under the closed notch, breaks off, splashes on the window below and runs down over its edge"></td>
 </tr>
 <tr>
 <td valign="top"><b>Ransom.</b> Press 9 and pick a reminder. The notch keeps the window until you tick that off, on this Mac or on your phone.</td>
-<td valign="top"><b>Nosebleed.</b> When your Mac runs hot, the notch bleeds.</td>
+<td valign="top"><b>Nosebleed.</b> When your Mac runs hot, the notch bleeds on whatever window is under it.</td>
 </tr>
 </table>
 
@@ -199,7 +199,7 @@ The app is written in [Blood](https://github.com/anomalyco/blood), a young syste
 | [`main.blood`](main.blood), [`model.blood`](model.blood) | State, phases and the event loop |
 | [`items.blood`](items.blood) | Return times and countdowns |
 | [`warp.blood`](warp.blood) | The fall, as a grid of points |
-| [`pulse.blood`](pulse.blood), [`tilt.blood`](tilt.blood), [`vampires.blood`](vampires.blood) | The tricks |
+| [`pulse.blood`](pulse.blood), [`tilt.blood`](tilt.blood), [`vampires.blood`](vampires.blood), [`nosebleed.blood`](nosebleed.blood) | The tricks |
 | [`view.blood`](view.blood), [`pages.blood`](pages.blood) | Everything drawn in the notch |
 | [`theme.blood`](theme.blood), [`liquid.blood`](liquid.blood) | Colours and controls; pools, drips, veins and drops |
 | [`native/`](native) | Windows, music, sound, calendar, shelf, camera, terminals, lid and power |

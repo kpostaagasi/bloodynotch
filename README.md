@@ -39,11 +39,11 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 <table>
 <tr>
 <td width="50%"><img src="docs/now.png" alt="Player with cover, progress and controls beside today's events"></td>
-<td width="50%"><img src="docs/hole.png" alt="Four app icons floating in a pool of blood, each with the time it comes back"></td>
+<td width="50%"><img src="docs/pool.png" alt="Four app icons floating in a pool of blood, each with the time it comes back"></td>
 </tr>
 <tr>
 <td valign="top"><b>Now.</b> Whatever is playing, from any app or browser tab, next to what's left of your day. Join the next call from here.</td>
-<td valign="top"><b>Hole.</b> The windows it holds float on what the notch has drunk, each with its return time. Click one to have it now.</td>
+<td valign="top"><b>Pool.</b> The windows it holds float on what the notch has drunk, each with its return time. Click one to have it now.</td>
 </tr>
 <tr>
 <td width="50%"><img src="docs/picker.png" alt="Panel asking when Safari should come back, with six numbered answers"></td>
@@ -162,7 +162,7 @@ You need Blood 0.0.25 and the Xcode Command Line Tools.
 ```sh
 git clone https://github.com/kpostaagasi/bloodynotch && cd bloodynotch
 blood pkg fetch
-blood test             # 46 tests; your windows are not touched
+blood test             # 48 tests; your windows are not touched
 ./tools/install.sh     # builds, signs and copies to ~/Applications
 ```
 

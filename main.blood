@@ -15,6 +15,15 @@ const HOME_URL: str = "https://github.com/kpostaagasi/bloodynotch"
 
 // ---------------------------------------------------------------- disk
 
+/// The app's own folder under `home`. Before 0.4 the app had another name; what it kept there moves in.
+pub fn own_folder(home: str) -> str needs { std.sys.Fs } {
+    let dir = std.path.join(home, "Library/Application Support/BloodyNotch")
+    let here = try { std.sys.Fs.exists(dir)? } catch { _ => true }
+    if !here { let _ = try std.sys.Fs.rename(std.path.join(home, "Library/Application Support/BloodyNotch"), dir) }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    dir
+}
+
 priv fn save(s: State) needs { std.sys.Fs } {
     let _ = try std.sys.write_text(s.file, std.json.encode(s.items))
 }
@@ -138,7 +147,7 @@ priv fn open(mut s: State) needs { Mac, std.sys.Fs } {
     drop_returned(mut s)
     match wing(s) {
         .Music | .Soon => s.page = .Now
-        .Held | .Focus => s.page = .Hole
+        .Held | .Focus => s.page = .Pool
         _ => {}
     }
     if s.page is .Shelf && !s.settings.shelf { s.page = .Now }
@@ -224,8 +233,8 @@ priv fn played(mut s: State) needs { Mac, std.sys.Fs } {
     if !(s.phase is .Swallowing) { return }
     let wid = s.cur.win.wid
     let batch = s.cur.batch
-    let in_hole = index_of(s.items, wid) is .Some
-    if !in_hole || (batch == 0 && Mac.window_state(wid) != 1) {
+    let inside = index_of(s.items, wid) is .Some
+    if !inside || (batch == 0 && Mac.window_state(wid) != 1) {
         s.items.retain { it => it.win.wid != wid }
         Mac.forget_snapshot(wid)
         if batch == 0 {
@@ -510,7 +519,7 @@ priv fn swiped(mut s: State, way: str) needs { Mac, std.sys.Fs } {
     let last: u64 = if s.settings.shelf { 2 } else { 1 }
     let at = page_ix(s.page)
     let to = if way == "left" { if at < last { at + 1 } else { last } } else if at > 0 { at - 1 } else { 0 }
-    s.page = match to { 0 => .Now, 1 => .Hole, _ => .Shelf }
+    s.page = match to { 0 => .Now, 1 => .Pool, _ => .Shelf }
     sync_mirror(mut s)
 }
 
@@ -786,8 +795,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
         // Pictures for the README and for judging the design, drawn without a window.
         if std.sys.Env.var("BLOODYNOTCH_SHOTS") is .Some(dir) { return preview(dir) }
         let home = std.sys.Env.var("HOME") ?? "/tmp"
-        let dir = std.path.join(home, "Library/Application Support/BloodyNotch")
-        let _ = try std.sys.Fs.make_dir_all(dir)
+        let dir = own_folder(home)
         let s = State { file: std.path.join(dir, "items.json"), sfile: std.path.join(dir, "settings.json"), shelf_file: std.path.join(dir, "shelf.json"), geo: read_geometry() }
         s.items = load(s.file)
         s.settings = load_settings(s.sfile)

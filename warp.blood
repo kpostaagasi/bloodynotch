@@ -1,4 +1,4 @@
-/// The fall: a window's surface as a grid of points, each pulled into the hole.
+/// The fall: a window's surface as a grid of points, each pulled into the notch.
 /// Near points go first, so the window stretches, twists and drains instead of merely shrinking.
 namespace bloodynotch
 
@@ -8,7 +8,7 @@ pub const FRAMES: u64 = 48
 
 /// Share of the animation the farthest corner waits before it starts to move.
 const LAG: f32 = 0.42
-/// Radians a point turns around the hole on its way in.
+/// Radians a point turns around the notch on its way in.
 const TWIST: f32 = 1.15
 
 @derive(Copy)

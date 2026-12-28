@@ -20,7 +20,7 @@ pub enum Phase {
 }
 
 @derive(Copy, Eq, std.Show)
-pub enum Page { Now, Hole, Shelf }
+pub enum Page { Now, Pool, Shelf }
 
 /// What stands beside the player.
 @derive(Copy, Eq, std.Show)
@@ -364,7 +364,7 @@ pub fn peeking(s: State) -> bool { s.ms < s.peek_until }
 pub fn alive(s: State) -> bool {
     match s.phase {
         .Shooting | .Swallowing | .Spitting => true
-        .Open => s.page is .Hole || s.dragging || (s.page is .Now && s.track.playing) || showing_level(s)
+        .Open => s.page is .Pool || s.dragging || (s.page is .Now && s.track.playing) || showing_level(s)
         .Onboarding => true
         .Idle => showing_level(s) || peeking(s)
         _ => false
@@ -379,7 +379,7 @@ pub fn hotkey_name(idx: u64) -> str {
     if idx < names.len() { names[idx].clone() } else { names[0].clone() }
 }
 
-/// Whether windows from this bundle stay out of the hole.
+/// Whether windows from this bundle are left alone.
 pub fn is_ignored(settings: Settings, bundle: str) -> bool {
     for g in settings.ignore { if g.bundle == bundle { return true } }
     false

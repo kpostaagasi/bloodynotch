@@ -70,7 +70,7 @@ uint64_t nt_next_event(uint8_t *out, size_t cap) {
 
 // ---------------------------------------------------------------- geometry
 
-/// The screen the notch lives on: the one under the pointer, so the hole follows the user
+/// The screen the notch lives on: the one under the pointer, so the notch follows the user
 /// across displays. Falls back to a notched screen, then the main one.
 NSScreen *notch_screen(void) {
     NSPoint m = NSEvent.mouseLocation;
@@ -110,7 +110,7 @@ static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *ctx) {
     (void)next; (void)ctx;
     EventHotKeyID hk;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof hk, NULL, &hk) != noErr) return eventNotHandledErr;
-    if (hk.signature != 'KDLK') return eventNotHandledErr;
+    if (hk.signature != 'BLDN') return eventNotHandledErr;
     if (hk.id == KEY_SWALLOW) push_event(@"key");
     else if (hk.id == KEY_ALL) push_event(@"all");
     else if (hk.id == KEY_ESC) push_event(@"esc");
@@ -125,7 +125,7 @@ void nt_picker_keys(uint64_t mode) {
     for (int i = 0; i < 10; i++) {
         BOOL on = mode == 1 || (mode == 2 && i == 9);
         if (on && !g_picker_keys[i]) {
-            EventHotKeyID hk = { 'KDLK', i < 9 ? (UInt32)(i + 1) : KEY_ESC };
+            EventHotKeyID hk = { 'BLDN', i < 9 ? (UInt32)(i + 1) : KEY_ESC };
             RegisterEventHotKey(i < 9 ? codes[i] : kVK_Escape, 0, hk, GetApplicationEventTarget(), 0, &g_picker_keys[i]);
         } else if (!on && g_picker_keys[i]) {
             UnregisterEventHotKey(g_picker_keys[i]);
@@ -314,8 +314,8 @@ uint64_t nt_hotkeys(uint64_t preset) {
     static const UInt32 mods[4] = { controlKey | optionKey, controlKey | optionKey, controlKey | optionKey, optionKey | cmdKey };
     if (preset > 3) return 0;
     EventHotKeyRef a = NULL, b = NULL;
-    EventHotKeyID one = { 'KDLK', KEY_SWALLOW };
-    EventHotKeyID all = { 'KDLK', KEY_ALL };
+    EventHotKeyID one = { 'BLDN', KEY_SWALLOW };
+    EventHotKeyID all = { 'BLDN', KEY_ALL };
     if (RegisterEventHotKey(codes[preset], mods[preset], one, GetApplicationEventTarget(), 0, &a) != noErr) return 0;
     if (RegisterEventHotKey(codes[preset], mods[preset] | shiftKey, all, GetApplicationEventTarget(), 0, &b) != noErr) {
         UnregisterEventHotKey(a);
@@ -326,6 +326,20 @@ uint64_t nt_hotkeys(uint64_t preset) {
     g_swallow_key = a;
     g_crunch_key = b;
     return 1;
+}
+
+/// macOS confirms an app's first capture with a dialog of its own. This asks for it at launch, so it
+/// doesn't come up in the middle of the first fall.
+static void capture_once(void) {
+    NSUserDefaults *kept = NSUserDefaults.standardUserDefaults;
+    if ([kept boolForKey:@"captured"] || !CGPreflightScreenCaptureAccess()) return;
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content, NSError *error) {
+        if (error || content.displays.count == 0) return;
+        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:content.displays.firstObject excludingWindows:@[]];
+        SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+        cfg.width = cfg.height = 16;
+        [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef img, NSError *e) { if (img && !e) [kept setBool:YES forKey:@"captured"]; }];
+    }];
 }
 
 /// Starts the bridge. Returns the descriptor that becomes readable when events are waiting, or -1.
@@ -377,6 +391,7 @@ int32_t nt_start(void) {
     CFRunLoopSourceRef power = IOPSNotificationCreateRunLoopSource(power_changed, NULL);
     if (power) { CFRunLoopAddSource(CFRunLoopGetMain(), power, kCFRunLoopCommonModes); CFRelease(power); }
     check_power();
+    capture_once();
     return g_pipe[0];
 }
 
@@ -777,7 +792,7 @@ static NSString *const kShader =
      "  float3 rgb = mix(c.rgb, mix(blood * c.a, float3(0.863, 0.122, 0.227) * c.a, smoothstep(0.7, 1.0, 1 - k)), turn);\n"
      "  return float4(rgb, c.a); }\n";
 
-@interface KDPlayer : NSObject
+@interface NTPlayer : NSObject
 @property (nonatomic, strong) NSPanel *panel;
 @property (nonatomic, strong) CAMetalLayer *layer;
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -792,7 +807,7 @@ static NSString *const kShader =
 @property (nonatomic, assign) BOOL backwards, started;
 @end
 
-@implementation KDPlayer
+@implementation NTPlayer
 
 - (BOOL)prepare {
     if (self.pipeline) return YES;
@@ -815,7 +830,7 @@ static NSString *const kShader =
 
     NSPanel *p = [[NSPanel alloc] initWithContentRect:notch_screen().frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                               backing:NSBackingStoreBuffered defer:NO];
-    p.identifier = @"kd.overlay";
+    p.identifier = @"nt.overlay";
     p.opaque = NO;
     p.backgroundColor = NSColor.clearColor;
     p.hasShadow = NO;
@@ -911,7 +926,7 @@ static NSString *const kShader =
 
 @end
 
-static KDPlayer *g_player;
+static NTPlayer *g_player;
 
 /// Plays `frames` meshes of `cols` x `rows` vertices over `seconds`. Sends `cover` once the first
 /// frame is up and `played` at the end. Played backwards, the last frame stays until `nt_uncover`.
@@ -919,8 +934,8 @@ uint64_t nt_play(uint64_t wid, const float *mesh, size_t len, uint64_t cols, uin
     if (cols < 2 || rows < 2 || frames < 2 || len != cols * rows * frames * 3) return 0;
     CGImageRef img = (__bridge CGImageRef)g_shots[@(wid)];
     if (!img) return 0;
-    if (!g_player) g_player = [[KDPlayer alloc] init];
-    KDPlayer *p = g_player;
+    if (!g_player) g_player = [[NTPlayer alloc] init];
+    NTPlayer *p = g_player;
     if (p.link || ![p prepare]) return 0;
     NSScreen *screen = notch_screen();
     [p.panel setFrame:screen.frame display:NO];

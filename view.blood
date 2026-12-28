@@ -215,7 +215,7 @@ priv fn draw_peek(s: State, w: f32, mut v: ui.View<Msg>) {
 const TAB_X: f32 = 14.0
 const TAB_W: f32 = 58.0
 
-priv fn page_ix(p: Page) -> u64 { match p { .Now => 0, .Hole => 1, .Shelf => 2 } }
+priv fn page_ix(p: Page) -> u64 { match p { .Now => 0, .Pool => 1, .Shelf => 2 } }
 
 priv fn draw_panel(s: State, p: Phase, w: f32, k: f32, mut v: ui.View<Msg>) {
     let settings = p is .Settings
@@ -235,7 +235,7 @@ priv fn draw_panel(s: State, p: Phase, w: f32, k: f32, mut v: ui.View<Msg>) {
             else {
                 match s.page {
                     .Now => draw_now(s, PANEL_W, mut v)
-                    .Hole => draw_hole(s, PANEL_W, mut v)
+                    .Pool => draw_pool(s, PANEL_W, mut v)
                     .Shelf => draw_shelf(s, PANEL_W, mut v)
                 }
             }
@@ -254,7 +254,7 @@ priv fn draw_header(s: State, settings: bool, mut v: ui.View<Msg>) {
     v.canvas_static("mark", ui.Size { w: TAB_X + 3.0 * TAB_W + 20.0, h: 16.0 }) { mut c => paint_mark(mut c, a, b, there) }
     v.row("tabs", ui.Box { w: .Hug, h: .Fixed { pt: nh }, align: .Center, pad: ui.Insets { left: TAB_X } }) { mut v =>
         tab("now", "Now", .Now, s, settings, mut v)
-        tab("hole", "Hole", .Hole, s, settings, mut v)
+        tab("pool", "Pool", .Pool, s, settings, mut v)
         if s.settings.shelf { tab("shelf", "Shelf", .Shelf, s, settings, mut v) }
     }
     v.row("status", ui.Box { w: .Fixed { pt: PANEL_W }, h: .Fixed { pt: nh }, justify: .End, align: .Center, gap: 2.0, pad: ui.Insets { right: 12.0 } }) { mut v =>

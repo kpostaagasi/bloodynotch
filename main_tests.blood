@@ -326,7 +326,7 @@ test "opening shows the page the closed notch was talking about" {
         let s = crunched(25)
         assert wing(s) is .Focus
         event(mut s, "enter")
-        assert s.phase is .Open && s.page is .Hole
+        assert s.phase is .Open && s.page is .Pool
         event(mut s, "leave")
         // Music alone brings up the player.
         s.items.clear()
@@ -352,19 +352,19 @@ test "swipes open, turn pages, stop at the ends and close" {
         event(mut s, "swipe:right")
         assert s.page is .Now
         event(mut s, "swipe:left")
-        assert s.page is .Hole
+        assert s.page is .Pool
         event(mut s, "swipe:left")
         event(mut s, "swipe:left")
         assert s.page is .Shelf
         event(mut s, "swipe:up")
         assert s.phase is .Idle
-        // Without a shelf the hole is the last page.
+        // Without a shelf the pool is the last page.
         flip(mut s, 4)
         assert s.page is .Now
         event(mut s, "swipe:down")
         event(mut s, "swipe:left")
         event(mut s, "swipe:left")
-        assert s.page is .Hole
+        assert s.page is .Pool
     }
 }
 
@@ -505,6 +505,26 @@ test "settings from an older version keep their values and gain the new ones" {
         let p = load_settings("/old.json")
         assert p.onboarded && !p.music && p.hotkey == 2 && p.ignore.len() == 1
         assert p.shelf && p.levels && p.calendar && p.hover && !p.reminders
+    }
+}
+
+test "what the app kept under its old name moves in once" {
+    provide { std.sys.MemFs } {
+        let old = "/me/Library/Application Support/BloodyNotch"
+        std.sys.Fs.make_dir_all(old)?
+        std.sys.write_text("${old}/settings.json", "{\"onboarded\":true}")?
+        let dir = own_folder("/me")
+        assert load_settings("${dir}/settings.json").onboarded
+        // Later starts leave the folder alone, even when the old one shows up again.
+        std.sys.Fs.make_dir_all(old)?
+        std.sys.write_text("${old}/settings.json", "{\"onboarded\":false}")?
+        assert load_settings("${own_folder("/me")}/settings.json").onboarded
+    }
+}
+
+test "a new user gets an empty folder" {
+    provide { std.sys.MemFs } {
+        assert !load_settings("${own_folder("/me")}/settings.json").onboarded
     }
 }
 

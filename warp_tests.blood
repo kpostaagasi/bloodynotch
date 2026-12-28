@@ -10,7 +10,7 @@ test "the first frame is the untouched window" {
     assert near(m[last], 900.0) && near(m[last + 1], 680.0) && near(m[last + 2], 1.0)
 }
 
-test "the last frame is entirely inside the hole" {
+test "the last frame is entirely inside the notch" {
     let m = fall_mesh(-40.0, 300.0, 1600.0, 900.0, 756.0, 16.0)
     let i = COLS * ROWS * (FRAMES - 1) * 3
     while i < m.len() {
@@ -19,7 +19,7 @@ test "the last frame is entirely inside the hole" {
     }
 }
 
-test "a point never moves away from the hole" {
+test "a point never moves away from the notch" {
     let prev = std.f32.MAX
     for f in 0..FRAMES {
         let p = fall(300.0, 700.0, 756.0, 16.0, 900.0, f.to_f32() / (FRAMES - 1).to_f32())

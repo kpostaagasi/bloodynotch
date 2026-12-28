@@ -1,4 +1,4 @@
-/// The three pages of the open panel: Now, Hole and Shelf.
+/// The three pages of the open panel: Now, Pool and Shelf.
 namespace bloodynotch
 
 // ---------------------------------------------------------------- now
@@ -213,12 +213,12 @@ priv fn draw_mirror(w: f32, mut v: ui.View<Msg>) {
     }
 }
 
-// ---------------------------------------------------------------- hole
+// ---------------------------------------------------------------- pool
 
 const POOL_H: f32 = 100.0
 
 /// The windows inside float on what the notch has drunk.
-priv fn draw_hole(s: State, w: f32, mut v: ui.View<Msg>) {
+priv fn draw_pool(s: State, w: f32, mut v: ui.View<Msg>) {
     let nh = s.geo.notch_h
     let h = nh + body_h(s)
     let n = s.items.len()
@@ -263,10 +263,10 @@ priv fn draw_hole(s: State, w: f32, mut v: ui.View<Msg>) {
             }
         }
     }
-    draw_hole_head(s, w, named, left, mut v)
+    draw_pool_head(s, w, named, left, mut v)
 }
 
-priv fn draw_hole_head(s: State, w: f32, named: Option<u64>, left: i64, mut v: ui.View<Msg>) {
+priv fn draw_pool_head(s: State, w: f32, named: Option<u64>, left: i64, mut v: ui.View<Msg>) {
     let n = s.items.len()
     v.row("head", ui.Box { w: .Fixed { pt: w }, justify: .SpaceBetween, align: .Start, pad: ui.Insets { left: 20.0, right: 18.0, top: s.geo.notch_h + 14.0 } }) { mut v =>
         v.row("say", ui.Box { w: .Hug, gap: 12.0, align: .Center }) { mut v =>

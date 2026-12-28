@@ -1,4 +1,4 @@
-/// What the hole holds, and when each window is due.
+/// What the notch holds, and when each window is due.
 namespace bloodynotch
 
 /// A window as the bridge describes it.
@@ -115,7 +115,7 @@ pub fn Item.when(it: Item, now: Now) -> str {
 pub fn Item.is_due(it: Item, now: Now) -> bool { it.at > 0 && it.at <= now.secs }
 pub fn Item.waits_for(it: Item, bundle: str) -> bool { !it.wait_bundle.is_empty() && it.wait_bundle == bundle }
 
-/// `secs` as m:ss for the countdown in the ear.
+/// `secs` as m:ss for the countdown.
 pub fn mmss(secs: i64) -> str { "${secs / 60}:${two(secs % 60)}" }
 
 /// `s` cut to `n` characters, with an ellipsis when something is missing.

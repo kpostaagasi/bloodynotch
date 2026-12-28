@@ -178,6 +178,8 @@ pub struct State {
     pub ms: i64 = 0
     /// Seconds of animation time.
     pub t: f32 = 0.0
+    /// When the current phase began, in Unix milliseconds.
+    pub began: i64 = 0
     /// When an unanswered picker or a notice closes, in Unix seconds.
     pub closes: i64 = 0
     /// The snapshot permission is asked for once per run.

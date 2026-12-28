@@ -688,6 +688,35 @@ test "giving everything back leaves the ransomed window in" {
     }
 }
 
+test "nothing is held twice" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = crunched(0)
+        event(mut s, "digit:1")
+        assert s.items.len() == 3
+        begin_all(mut s, 0)
+        all_shot(mut s)
+        event(mut s, "cover")
+        assert s.items.len() == 3 && s.items[0].at == 0
+    }
+}
+
+test "a picture that never comes holds nothing up" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        begin_all(mut s, 0)
+        event(mut s, "shot:7")
+        assert s.phase is .Shooting
+        s.ms += LATE + 1
+        hurry(mut s)
+        assert s.phase is .Picking && s.items.len() == 3
+        cancel(mut s)
+        assert s.phase is .Spitting
+        hurry(mut s)
+        assert s.items.is_empty() && s.phase is .Idle
+    }
+}
+
 test "without the setting the lid only rehearses" {
     provide { CalmMac, std.sys.MemFs } {
         let s = rested()

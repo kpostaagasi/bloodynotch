@@ -342,6 +342,17 @@ static void capture_once(void) {
     }];
 }
 
+/// Someone may have fetched a held window out of the Dock. Asks Blood to look once it has opened.
+static void look_soon(void) {
+    static BOOL waiting;
+    if (waiting) return;
+    waiting = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        waiting = NO;
+        push_event(@"look");
+    });
+}
+
 /// Whether this run is for a recording: terminals, lid and heat then follow a script.
 static BOOL staged(void) { return getenv("BLOODYNOTCH_DEMO") != NULL; }
 
@@ -382,6 +393,7 @@ int32_t nt_start(void) {
     void (^app_event)(NSNotification *) = ^(NSNotification *n) {
         NSRunningApplication *app = n.userInfo[NSWorkspaceApplicationKey];
         if (app.bundleIdentifier) push_event([@"app:" stringByAppendingString:app.bundleIdentifier]);
+        look_soon();
     };
     void (^front)(NSRunningApplication *) = ^(NSRunningApplication *app) { if (app) push_event([NSString stringWithFormat:@"front:%d", app.processIdentifier]); };
     [nc addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:app_event];
@@ -390,6 +402,7 @@ int32_t nt_start(void) {
         front(n.userInfo[NSWorkspaceApplicationKey]);
     }];
     front(NSWorkspace.sharedWorkspace.frontmostApplication);
+    [nc addObserverForName:NSWorkspaceDidUnhideApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; look_soon(); }];
     [nc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; push_event(@"wake"); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *n) { (void)n; push_event(@"screen"); }];

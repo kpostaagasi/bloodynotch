@@ -101,6 +101,7 @@ priv fn enter(mut s: State, p: Phase) needs { Mac } {
     // Whoever waited has been seen once their page closes.
     if s.phase is .Open && !(p is .Open) && s.page is .Pulse { for i in 0..s.lives.len() { s.lives[i].unseen = false } }
     s.phase = p
+    s.began = s.ms
     s.perms = Mac.permissions()
     Mac.panel_clicks(if p is .Idle { 0 } else { 1 })
     Mac.picker_keys(if p is .Picking | .PickingApp | .PickingTask { 1 } else if p is .Settings | .Onboarding | .Notice { 2 } else { 0 })
@@ -176,6 +177,7 @@ const STAGGER: f32 = 0.075
 /// back when that time is up, with `tilt` when the lid is lifted.
 priv fn begin(mut s: State, all: bool, focus_min: i64, tilt: bool) needs { Mac, std.sys.Fs } {
     if !(s.phase is .Idle | .Open | .Notice) { return }
+    drop_returned(mut s)
     if !all {
         let win: Win = std.json.decode(focused_window()) ?? Win { error: "none" }
         if win.error == "permission" { tell(mut s, .Access); return }
@@ -280,10 +282,13 @@ priv fn put_away(mut s: State) needs { Mac, std.sys.Fs } {
     for it in s.pending { all.push(it.win.wid) }
     let _ = Mac.send("away", std.json.encode(all))
     // Saved before anything else can go wrong, so the window is never forgotten.
-    if Mac.put_away(s.cur.win.wid) == 1 { s.items.push(s.cur.clone()) }
-    let rest = s.pending.clone()
-    for it in rest {
-        if Mac.put_away(it.win.wid) == 1 { s.items.push(it.clone()) }
+    let batch: Vec<Item> = [s.cur.clone()]
+    for it in s.pending { batch.push(it.clone()) }
+    for it in batch {
+        let wid = it.win.wid
+        if Mac.put_away(wid) != 1 { continue }
+        s.items.retain { old => old.win.wid != wid }
+        s.items.push(it.clone())
     }
     s.pending = []
     save(s)
@@ -516,7 +521,6 @@ priv fn drop_returned(mut s: State) needs { Mac, std.sys.Fs } {
     for w in back { Mac.forget_snapshot(w) }
     s.items.retain { it => !back.contains(it.win.wid) }
     save(s)
-    settle_lid(mut s)
 }
 
 // ---------------------------------------------------------------- shelf
@@ -586,8 +590,8 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e.starts_with("app:") {
         let bundle = e[4..]
         for it in s.items.clone() { if it.waits_for(bundle) { wants_back(mut s, it.win.wid) } }
-        if s.phase is .Idle | .Open { drop_returned(mut s) }
     }
+    else if e == "look" { if s.phase is .Idle | .Open { drop_returned(mut s); settle_lid(mut s) } }
     else if e.starts_with("swipe:") { swiped(mut s, e[6..]) }
     else if e.starts_with("drag:") { dragged(mut s, e[5..]) }
     else if e.starts_with("files:") {
@@ -1015,9 +1019,20 @@ priv fn at_rest(s: State, it: Item) -> bool {
     s.ms - std.num.max(it.asked, last) > NOTHING_CAME
 }
 
+/// How long a fall or a climb may take before it is cut short, in milliseconds.
+const LATE: i64 = 4_000
+
+/// Finishes what a missing picture is holding up. Better no film than a window that never returns.
+priv fn hurry(mut s: State) needs { Mac, std.sys.Fs } {
+    if s.phase is .Shooting { enter(mut s, .Swallowing) }
+    if s.phase is .Swallowing && index_of(s.items, s.cur.win.wid) is .None { put_away(mut s) }
+    played(mut s)
+}
+
 /// Once a second while anything is waiting.
-priv fn tick(mut s: State) needs { Mac, std.sys.Clock } {
+priv fn tick(mut s: State) needs { Mac, std.sys.Clock, std.sys.Fs } {
     read_now(mut s)
+    if s.phase is .Shooting | .Swallowing | .Spitting && s.ms - s.began > LATE { hurry(mut s) }
     if s.phase is .Onboarding { s.perms = Mac.permissions() }
     let rang = false
     for it in s.items.clone() {
@@ -1044,6 +1059,9 @@ priv fn tick(mut s: State) needs { Mac, std.sys.Clock } {
 /// Declares the notch window and the timers this moment needs.
 pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     sh.window_with(1u8, "BloodyNotch", ui.app.WindowSpec { kind: .OverlayHud { size: stage_size(s.geo) } })
+    // A request to quit, as at the end of a session, arrives as a request to close this window.
+    // Unanswered it would only hide the window and leave the app running without a face.
+    sh.on_close(.Quit)
     sh.on_quit(.Quit)
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
     // Liquid that only drifts needs fewer frames; springs draw theirs whenever they move.

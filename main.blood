@@ -383,6 +383,8 @@ pub fn add_files(mut s: State, paths: Vec<str>) needs { Mac, std.sys.Fs } {
         if path.is_empty() { continue }
         let id = s.shelf_seq
         s.shelf_seq += 1
+        // Numbers start over once the shelf has been empty; an old preview must not come back with one.
+        let _ = Mac.send("forget", "$id")
         let _ = Mac.send("thumb", "${id}:${path}")
         let next: Vec<Filed> = [Filed { id, name: file_name(path), path: path.clone() }]
         for k in 0..s.shelf.len() { if s.shelf[k].path != path && next.len() < SHELF_CAP { next.push(s.shelf[k].clone()) } }

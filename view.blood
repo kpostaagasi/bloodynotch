@@ -97,24 +97,18 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let mouth = if s.phase is .Shooting | .Swallowing | .Spitting { 1.0 } else if rest && s.settings.tilt { s.lid.lean() } else { 0.0 }
     let lip = v.spring("k_lip", mouth, motion.REFLOW)
     let shape = v.style(ui.Style { bg: .Some(black()), radii: .Some(ui.CornerRadii.new(0.0, 0.0, round, round)), clip_children: true })
-    v.col("stage", ui.Box { align: .Center }) { mut v =>
-        v.row("hang", ui.Box { w: .Hug, align: .Start }) { mut v =>
-            if flare > 0.5 { v.canvas_static("sl", ui.Size { w: flare, h: flare }) { mut c => paint_shoulder(mut c, flare, flare, true, black()) } }
-            v.stack("shape", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: shape }) { mut v =>
-                if lip > 0.02 { draw_lip(s, w, h, lip, mut v) }
-                if panel > 0.02 { draw_panel(s, if is_panel(s.phase) { s.phase } else { s.was }, w, panel, mut v) }
-                if card > 0.02 { draw_card(s, if is_card(s.phase) { s.phase } else { s.was }, w, card, mut v) }
-                if wings > 0.02 && rest { draw_wings(s, w, wings, mut v) }
-            }
-            if flare > 0.5 { v.canvas_static("sr", ui.Size { w: flare, h: flare }) { mut c => paint_shoulder(mut c, 0.0, flare, false, black()) } }
-        }
-        let at = drop_at(s)
-        if at >= 0 {
-            let size = ui.Size { w: s.geo.notch_w, h: 96.0 }
-            // Out of one side, like any nosebleed; from both when it is critical.
-            v.canvas("nose", size) { mut c, _ =>
-                paint_nosebleed(mut c, size.w * 0.64, size.h, at)
-                if s.heat > HOT { paint_nosebleed(mut c, size.w * 0.36, size.h * 0.8, (at + 900) % DROP_MS) }
+    v.stack("root", ui.Box {}) { mut v =>
+        if bleeding(s) { v.col("under", ui.Box { align: .Center, pad: ui.Insets { top: s.geo.notch_h } }) { mut v => draw_nosebleed(s, mut v) } }
+        v.col("stage", ui.Box { align: .Center }) { mut v =>
+            v.row("hang", ui.Box { w: .Hug, align: .Start }) { mut v =>
+                if flare > 0.5 { v.canvas_static("sl", ui.Size { w: flare, h: flare }) { mut c => paint_shoulder(mut c, flare, flare, true, black()) } }
+                v.stack("shape", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: shape }) { mut v =>
+                    if lip > 0.02 { draw_lip(s, w, h, lip, mut v) }
+                    if panel > 0.02 { draw_panel(s, if is_panel(s.phase) { s.phase } else { s.was }, w, panel, mut v) }
+                    if card > 0.02 { draw_card(s, if is_card(s.phase) { s.phase } else { s.was }, w, card, mut v) }
+                    if wings > 0.02 && rest { draw_wings(s, w, wings, mut v) }
+                }
+                if flare > 0.5 { v.canvas_static("sr", ui.Size { w: flare, h: flare }) { mut c => paint_shoulder(mut c, 0.0, flare, false, black()) } }
             }
         }
     }

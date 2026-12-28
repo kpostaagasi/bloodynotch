@@ -104,6 +104,34 @@ void heat_watch(void) {
     if (NSProcessInfo.processInfo.thermalState != NSProcessInfoThermalStateNominal) tell(nil);
 }
 
+/// Where something falling at two places would land. The question is [x, x, from, to]; the answer is
+/// `floor:[y,y]`, the top edge of the first window whose edge is in sight there, or 0.
+void find_floors(NSArray<NSNumber *> *question) {
+    if (question.count != 4) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        double from = question[2].doubleValue, to = question[3].doubleValue;
+        int floors[2] = { 0, 0 };
+        for (int side = 0; side < 2; side++) {
+            double x = question[side].doubleValue;
+            NSMutableArray<NSValue *> *before = [NSMutableArray array];   // windows further in front
+            for (NSDictionary *w in list) {
+                CGRect r;
+                if ([w[(id)kCGWindowLayer] intValue] != 0 || [w[(id)kCGWindowAlpha] doubleValue] < 0.05) continue;
+                if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)w[(id)kCGWindowBounds], &r)) continue;
+                // A puddle needs some room, and rounded corners hold none.
+                if (x < CGRectGetMinX(r) + 18 || x > CGRectGetMaxX(r) - 18 || r.size.height < 50) continue;
+                double y = r.origin.y;
+                BOOL hidden = y < from || y > to || (floors[side] && y >= floors[side]);
+                for (NSValue *v in before) if (NSPointInRect(NSMakePoint(x, y), v.rectValue)) hidden = YES;
+                if (!hidden) floors[side] = (int)y;
+                [before addObject:[NSValue valueWithRect:r]];
+            }
+        }
+        push_event([NSString stringWithFormat:@"floor:[%d,%d]", floors[0], floors[1]]);
+    });
+}
+
 // ---------------------------------------------------------------- flat line
 
 /// The long beep of a heart monitor, quiet and with soft ends.

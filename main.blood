@@ -110,6 +110,8 @@ priv fn enter(mut s: State, p: Phase) needs { Mac } {
         s.over = false
         if s.side is .Mirror { s.side = .Agenda }
         if s.t > 900.0 { s.t = 0.0 }
+        // Nothing is found hanging in the air when a panel closes.
+        s.bled_from = std.num.max(s.bled_from, s.ms + 500)
     }
     fit_area(mut s)
     sync_page(mut s)
@@ -737,7 +739,10 @@ priv fn news(mut s: State, e: str) {
         let was = s.heat
         s.heat = std.num.parse_u64(e[5..]) ?? 0
         if s.heat >= HOT && was < HOT && s.settings.bleed && s.phase is .Idle && !s.full { peek(mut s, "thermometer.high", "This Mac is running hot", "see who drinks") }
+        // The first drop waits for the message to leave.
+        if s.heat != was { s.bled_from = std.num.max(s.ms, s.peek_until) }
     }
+    else if e.starts_with("floor:") { s.floors = std.json.decode(e[6..]) ?? [] }
 }
 
 /// Two fingers on the notch: down opens, up closes, sideways turns the page.
@@ -825,7 +830,13 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             }
         }
         .Tick => tick(mut s)
-        .Frame => read_now(mut s)
+        .Frame => {
+            read_now(mut s)
+            if wants_floor(s) {
+                s.looked = s.ms
+                let _ = Mac.send("floor", std.json.encode(floor_question(s.geo)))
+            }
+        }
         .Pick { n } => pick(mut s, n)
         .Cancel => cancel(mut s)
         .Call { wid } => {
@@ -1076,7 +1087,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     if alive(s) { sh.every("frame", std.time.millis(if slow { 33 } else { 16 }), .Frame) }
     else if s.phase is .Idle && wing(s) is .Pulse { sh.every("beat", std.time.millis(60), .Frame) }
     else if s.phase is .Idle && wing(s) is .Music { sh.every("drip", std.time.millis(40), .Frame) }
-    if bleeding(s) { sh.every("bleed", std.time.millis(if drop_at(s) >= 0 { 33 } else { 200 }), .Frame) }
+    if bleeding(s) { sh.every("bleed", std.time.millis(bleed_pace(s)), .Frame) }
     if !(s.phase is .Idle) || !s.items.is_empty() || flashing(s) || soon(s) is .Some { sh.every("tick", std.time.millis(1_000), .Tick) }
     else if !s.day.plans.is_empty() { sh.every("minute", std.time.millis(20_000), .Tick) }
 }

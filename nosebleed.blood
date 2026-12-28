@@ -1,0 +1,278 @@
+/// The nosebleed of a Mac that runs hot. Blood wells up at the lower edge of the notch, hangs until
+/// its neck breaks, and lands on whatever window is under it.
+namespace bloodynotch
+
+/// The Mac calls itself hot from here on: 2 is serious, 3 critical.
+const HOT: u64 = 2
+
+/// A drop's life in milliseconds: it wells up, sags until it breaks off, falls, and leaves a stain.
+const WELL_MS: i64 = 1_150
+const SAG_MS: i64 = 500
+const BREAK_MS: i64 = WELL_MS + SAG_MS
+const LIFE_MS: i64 = 4_300
+/// The quiet after each drop. A nose doesn't keep time.
+const RESTS: [i64; 5] = [2_600, 1_700, 3_900, 2_200, 3_100]
+/// How much later the second nostril starts, when it is that bad.
+const LATER_MS: i64 = 2_700
+
+/// Radius of a drop, and how hard it is pulled, in points and seconds.
+const DROP_R: f32 = 6.0
+const PULL: f32 = 820.0
+/// Where its centre is when it starts to sag and when it breaks off, and how fast it is by then.
+const HUNG: f32 = 5.8
+const BROKE: f32 = 22.5
+const SPEED: f32 = 74.0
+
+/// A window this far below the notch catches the drop. Past it the drop dries up in the air.
+const FLOOR_FROM: f32 = 40.0
+const FLOOR_TO: f32 = 186.0
+const NOSE_H: f32 = 214.0
+
+/// One drop: which one it is, and how far into its life; `at` is -1 between two.
+@derive(Copy)
+pub struct Bead { pub n: i64 = -1, pub at: i64 = -1 }
+
+pub fn bleeding(s: State) -> bool { s.settings.bleed && s.heat >= HOT && s.phase is .Idle && !s.full }
+
+/// What nostril `side` is doing. Only a critical heat opens the second one.
+pub fn bead(s: State, side: u64) -> Bead {
+    let t = s.ms - s.bled_from - side.to_i64() * LATER_MS
+    if !bleeding(s) || t < 0 || (side > 0 && s.heat <= HOT) { return Bead {} }
+    let round: i64 = 0
+    for i in 0..5u64 { round += LIFE_MS + RESTS[i] }
+    let left = t % round
+    for i in 0..5u64 {
+        if left < LIFE_MS { return Bead { n: t / round * 5 + i.to_i64(), at: left } }
+        left -= LIFE_MS + RESTS[i]
+        if left < 0 { return Bead {} }
+    }
+    Bead {}
+}
+
+/// Milliseconds between two frames: many while something falls, few while it wells up or dries.
+pub fn bleed_pace(s: State) -> i64 {
+    let pace: i64 = 200
+    for side in 0..2u64 {
+        let at = bead(s, side).at
+        if at >= WELL_MS && at < BREAK_MS + 1_100 { return 16 }
+        if at >= 0 { pace = 40 }
+    }
+    pace
+}
+
+/// How far from the middle of the notch a nostril is, as a part of the notch's width.
+pub fn nostril(side: u64) -> f32 { if side == 0 { 0.14 } else { -0.14 } }
+
+/// Whether it is time to ask where the next drop will land: shortly before it breaks off.
+pub fn wants_floor(s: State) -> bool {
+    for side in 0..2u64 {
+        let at = bead(s, side).at
+        if at >= WELL_MS && at < BREAK_MS && s.ms - s.looked > SAG_MS { return true }
+    }
+    false
+}
+
+/// The question: both nostrils and the band a floor may lie in, in points of the desktop.
+pub fn floor_question(g: Geometry) -> Vec<i64> {
+    let x = g.x + g.w / 2.0
+    let y = g.y + g.notch_h
+    [(x + nostril(0) * g.notch_w).to_i64(), (x + nostril(1) * g.notch_w).to_i64(), (y + FLOOR_FROM).to_i64(), (y + FLOOR_TO).to_i64()]
+}
+
+/// The floor under nostril `side` below the notch, 0 when there is none.
+pub fn floor_under(s: State, side: u64) -> f32 {
+    if side >= s.floors.len() || s.floors[side] <= 0 { return 0.0 }
+    let y = s.floors[side].to_f32() - s.geo.y - s.geo.notch_h
+    if y < FLOOR_FROM || y > FLOOR_TO + 1.0 { 0.0 } else { y }
+}
+
+// ---------------------------------------------------------------- drawing
+
+/// Hangs behind the notch, so the blood comes out from under its edge.
+priv fn draw_nosebleed(s: State, mut v: ui.View<Msg>) {
+    let size = ui.Size { w: s.geo.notch_w, h: NOSE_H }
+    v.stack("nose", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v =>
+        for side in 0..2u64 {
+            if side > 0 && s.heat <= HOT { break }
+            let at = bead(s, side).at
+            let floor = floor_under(s, side)
+            v.canvas(if side == 0 { "one" } else { "two" }, size) { mut c, _ => paint_nosebleed(mut c, size.w * (0.5 + nostril(side)), at, floor) }
+        }
+    }
+}
+
+/// The outline of some blood: half its width at a height `y`.
+@derive(Copy)
+priv enum Body {
+    /// Hangs from the edge: a wet lens, a flare, a neck, and a round end of radius `r` around `yc`.
+    Hung { yc: f32, r: f32, neck: f32, root: f32, base: f32, wet: f32, film: f32 }
+    /// In the air: a tail that begins at `top` and a round end below `yc`.
+    Loose { top: f32, yc: f32, low: f32, wide: f32, keen: f32 }
+    /// Lies on something.
+    Puddle { top: f32, tall: f32, wide: f32 }
+}
+
+/// The larger of two, rounded off where they meet, over a range of `k`.
+priv fn merge(a: f32, b: f32, k: f32) -> f32 {
+    let most = std.f32.max(a, b)
+    if k < 0.01 { return most }
+    let h = std.f32.max(k - std.f32.abs(a - b), 0.0) / k
+    most + h * h * k * 0.25
+}
+
+priv fn root_of(x: f32) -> f32 { std.f32.sqrt(std.f32.max(x, 0.0)) }
+
+priv fn half_at(b: Body, y: f32) -> f32 {
+    let w = match b {
+        .Hung { yc, r, neck, root, base, wet, film } => {
+            let d = y - yc
+            let far = std.f32.abs(d)
+            let bulb = if far < r { root_of(r * r - d * d) } else { (r - far) * 2.0 }
+            let k = ui.clamp01(1.0 - y / root)
+            let hung = if d >= 0.0 { bulb } else { merge(neck + (base - neck) * k * k * k, bulb, 3.4 * ui.clamp01(-d / r)) }
+            let deep = std.f32.max(y, 0.0) / film
+            if deep >= 1.0 { hung } else { merge(hung, wet * root_of(1.0 - deep), 5.0 * (1.0 - deep)) }
+        }
+        .Loose { top, yc, low, wide, keen } => {
+            if y >= yc { wide * root_of(1.0 - (y - yc) * (y - yc) / (low * low)) }
+            else {
+                let u = ui.clamp01((y - top) / std.f32.max(yc - top, 0.01))
+                wide * std.f32.pow(2.0 * u - u * u, keen)
+            }
+        }
+        .Puddle { top, tall, wide } => {
+            let u = 1.0 - ui.clamp01((y - top) / tall)
+            wide * root_of(1.0 - u * u)
+        }
+    }
+    std.f32.max(w, 0.0)
+}
+
+/// Point `i` of `n` down the right side. They lie closer together at both ends, where it turns most.
+priv fn side_at(b: Body, y0: f32, y1: f32, i: u64, n: u64) -> ui.canvas.Pt {
+    let y = y0 + (y1 - y0) * (1.0 - std.f32.cos(PI * i.to_f32() / n.to_f32())) / 2.0
+    pt(half_at(b, y), y)
+}
+
+/// Width of the stroke that runs down both sides.
+const RIM: f32 = 1.3
+
+/// The same point moved inwards, so that the stroke ends exactly at the outline.
+priv fn inset_at(b: Body, y0: f32, y1: f32, i: u64, n: u64) -> ui.canvas.Pt {
+    let p = side_at(b, y0, y1, i, n)
+    let a = side_at(b, y0, y1, if i == 0 { 0 } else { i - 1 }, n)
+    let z = side_at(b, y0, y1, if i == n { n } else { i + 1 }, n)
+    let dx = z.x - a.x
+    let dy = z.y - a.y
+    let len = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.001)
+    pt(std.f32.max(p.x - dy / len * RIM / 2.0, 0.0), p.y + dx / len * RIM / 2.0)
+}
+
+/// Fills `b` between `y0` and `y1`: rows for the inside, a stroke down each side.
+priv fn paint_body(mut c: ui.canvas.Ctx, x: f32, y0: f32, y1: f32, b: Body) {
+    let rows = ((y1 - y0) / 0.75).to_u64()
+    let n: u64 = if rows < 14 { 14 } else if rows > 36 { 36 } else { rows }
+    let ink = blood(1.0)
+    let from = side_at(b, y0, y1, 0, n)
+    let rim = inset_at(b, y0, y1, 0, n)
+    for i in 1..n + 1 {
+        let to = side_at(b, y0, y1, i, n)
+        let next = inset_at(b, y0, y1, i, n)
+        let w = std.f32.min(from.x, to.x) - RIM * 0.4
+        let mid = (from.y + to.y) / 2.0
+        if w > 0.2 { c.line(pt(x - w, mid), pt(x + w, mid), flat(to.y - from.y + 0.5, ink)) }
+        c.line(pt(x + rim.x, rim.y), pt(x + next.x, next.y), stroke(RIM, ink))
+        c.line(pt(x - rim.x, rim.y), pt(x - next.x, next.y), stroke(RIM, ink))
+        from = to
+        rim = next
+    }
+}
+
+priv fn paint_bead(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32) { if r > 0.15 { c.line(pt(x, y), pt(x, y + 0.01), stroke(2.0 * r, blood(1.0))) } }
+
+/// 0 to 1 while `t` goes from `a` to `b`, slow at both ends.
+priv fn eased(t: f32, a: f32, b: f32) -> f32 {
+    let u = ui.clamp01((t - a) / (b - a))
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// How far the centre of a drop is below the notch, `t` seconds after it broke off.
+priv fn fallen(t: f32) -> f32 { BROKE + SPEED * t + PULL * t * t / 2.0 }
+
+/// Seconds a drop is in the air before it touches `floor`.
+priv fn air_time(floor: f32) -> f32 { (std.f32.sqrt(SPEED * SPEED + 2.0 * PULL * (floor - DROP_R - BROKE)) - SPEED) / PULL }
+
+/// A nostril at `x`, `at` milliseconds into a drop. `floor` is what the drop lands on, 0 for nothing.
+priv fn paint_nosebleed(mut c: ui.canvas.Ctx, x: f32, at: i64, floor: f32) {
+    let t = (if at < 0 { 0 } else { at }).to_f32() / 1000.0
+    let well = WELL_MS.to_f32() / 1000.0
+    let gone = t - BREAK_MS.to_f32() / 1000.0
+    // The wet edge spreads while it feeds the drop and draws back afterwards.
+    let full = eased(t, 0.0, well) - eased(gone, 0.0, 0.9)
+    let wet = 8.0 + 9.0 * full
+    let film = 1.5 + 0.5 * full
+    if t < well {
+        let u = std.f32.pow(eased(t, 0.0, well), 0.8)
+        let r = 1.0 + (0.93 * DROP_R - 1.0) * u
+        let yc = -1.0 + (HUNG + 1.0) * u
+        paint_body(mut c, x, -0.4, std.f32.max(film, yc + r), Body.Hung { yc, r, neck: r * 0.92, root: 4.6, base: r + 3.0, wet, film })
+        return
+    }
+    if gone < 0.0 {
+        let u = 1.0 + gone / (SAG_MS.to_f32() / 1000.0)
+        let yc = HUNG + (BROKE - HUNG) * std.f32.pow(u, 2.3)
+        let r = DROP_R * (0.93 + 0.07 * eased(u, 0.0, 0.5))
+        // Slowly, then all at once: a neck thins with the time left to the power of two thirds.
+        let neck = 0.3 + r * 0.92 * std.f32.pow(1.0 - u, 0.7)
+        paint_body(mut c, x, -0.4, yc + r, Body.Hung { yc, r, neck, root: 4.6 + 0.5 * (yc - HUNG), base: r * (0.93 - 0.4 * u) + 3.0, wet, film })
+        return
+    }
+    // What stays behind snaps back and swings out once more.
+    let r = 0.7 + 0.8 * std.f32.exp(-gone / 0.12)
+    let yc = std.f32.max(0.2, 1.6 - r + 10.2 * std.f32.exp(-gone / 0.06) * std.f32.abs(std.f32.cos(gone * 17.0)))
+    paint_body(mut c, x, -0.4, std.f32.max(film, yc + r), Body.Hung { yc, r, neck: 0.5 + 1.2 * eased(gone, 0.0, 0.2), root: 4.6 + 4.0 * std.f32.exp(-gone / 0.05), base: 5.6 - 1.6 * eased(gone, 0.0, 0.4), wet, film })
+    let lands = if floor > 0.0 { air_time(floor) } else { 99.0 }
+    if gone < lands { paint_falling(mut c, x, gone, floor > 0.0) } else { paint_landing(mut c, x, floor, gone - lands) }
+    // The neck becomes a small drop of its own and follows.
+    let y = fallen(gone) - SPEED * 0.92 * gone - DROP_R - 6.0
+    if floor > 0.0 { if y < floor - 1.0 { paint_bead(mut c, x, y, 1.4) } } else { paint_bead(mut c, x, y, 1.4 * (1.0 - eased(y, 110.0, 175.0))) }
+}
+
+/// A drop on its way down, still trembling from the break. Without a floor it dries up as it goes.
+priv fn paint_falling(mut c: ui.canvas.Ctx, x: f32, t: f32, lands: bool) {
+    let yc = fallen(t)
+    let left = if lands { 1.0 } else { 1.0 - eased(yc, 120.0, 190.0) }
+    if left < 0.05 { return }
+    let r = DROP_R * left
+    let tall = 1.0 + 0.15 * std.f32.exp(-t / 0.17) * std.f32.cos(t * 44.0)
+    // The tail it was torn off with is gone at once; the wind pulls another one.
+    let tail = left * (6.4 * std.f32.exp(-t / 0.045) + 3.8 * eased(SPEED + PULL * t, 170.0, 590.0))
+    let low = r * tall
+    let top = yc - low - tail
+    paint_body(mut c, x, top, yc + low, Body.Loose { top, yc, low, wide: r / std.f32.sqrt(tall), keen: 0.5 + 0.62 * ui.clamp01(tail / (1.3 * r)) })
+}
+
+/// Speed of each fleck of the splash, to the side and up, and its radius.
+const FLECKS: u64 = 6
+const FLECK_X: [f32; 6] = [-78.0, -40.0, -14.0, 30.0, 64.0, 92.0]
+const FLECK_Y: [f32; 6] = [-150.0, -196.0, -122.0, -176.0, -118.0, -152.0]
+const FLECK_R: [f32; 6] = [1.5, 1.15, 0.95, 1.35, 1.0, 1.2]
+
+/// `t` seconds after a drop has landed at `y`: flecks fly, a puddle spreads, a trickle runs down the
+/// window, and all of it dries.
+priv fn paint_landing(mut c: ui.canvas.Ctx, x: f32, y: f32, t: f32) {
+    let wet = 1.0 - eased(t, 1.0, 1.95)
+    if wet < 0.03 { return }
+    let wide = (5.0 + 11.0 * (1.0 - std.f32.exp(-t / 0.045))) * (1.0 - 0.18 * eased(t, 0.1, 0.4)) * (0.5 + 0.5 * wet)
+    let tall = (6.5 * std.f32.exp(-t / 0.07) + 2.2) * wet
+    paint_body(mut c, x, y - tall, y + 0.3, Body.Puddle { top: y - tall, tall, wide })
+    let run = 17.0 * (1.0 - std.f32.exp(-std.f32.max(t - 0.12, 0.0) / 0.32))
+    if run > 0.4 {
+        c.line(pt(x + 3.0, y), pt(x + 3.0, y + run), stroke(2.0 * wet, blood(1.0)))
+        paint_bead(mut c, x + 3.0, y + run, 1.7 * wet)
+    }
+    for i in 0..FLECKS {
+        let up = y - 1.0 + FLECK_Y[i] * t + PULL * t * t / 2.0
+        if up < y - 0.5 { paint_bead(mut c, x + FLECK_X[i] * t, up, FLECK_R[i] * (1.0 - 0.35 * ui.clamp01(t / 0.45))) }
+    }
+}

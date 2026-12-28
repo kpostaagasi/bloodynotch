@@ -65,4 +65,5 @@ void drain_run(BOOL on);
 void drain_stake(pid_t pid);
 /// Sends `heat:<0 to 3>` whenever the Mac's idea of its own temperature changes.
 void heat_watch(void);
+void find_floors(NSArray<NSNumber *> *question);
 void flat_tone(void);

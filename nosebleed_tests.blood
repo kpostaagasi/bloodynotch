@@ -1,0 +1,109 @@
+/// When the notch bleeds, and where the drops go.
+namespace bloodynotch
+
+/// A Mac that has just become hot, with the message about it already gone.
+priv fn hot(heat: u64) -> State needs { Mac, std.sys.Fs } {
+    let s = rested()
+    s.ms = 1_000_000
+    event(mut s, "heat:${heat}")
+    s.ms = s.peek_until
+    s
+}
+
+test "the first drop waits for the message and starts from nothing" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        event(mut s, "heat:2")
+        assert peeking(s) && bead(s, 0).at == -1
+        s.ms = s.peek_until
+        assert !peeking(s) && bead(s, 0).at == 0
+    }
+}
+
+test "drops come one at a time, and not by the clock" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = hot(2)
+        let from = s.ms
+        let starts: Vec<i64> = []
+        for k in 0..12_000i64 {
+            s.ms = from + k * 10
+            let b = bead(s, 0)
+            assert b.at < LIFE_MS && bead(s, 1).at == -1
+            if b.at >= 0 && b.n == starts.len().to_i64() { starts.push(s.ms) }
+        }
+        assert starts.len() >= 15
+        for i in 2..starts.len() { assert starts[i] - starts[i - 1] != starts[i - 1] - starts[i - 2] }
+    }
+}
+
+test "critical heat opens the second nostril" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = hot(3)
+        s.ms += LATER_MS + 40
+        assert bead(s, 1).at == 40 && bead(s, 0).at == LATER_MS + 40
+    }
+}
+
+test "it does not drip into films, and starts afresh when a panel closes" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = hot(2)
+        s.full = true
+        assert !bleeding(s)
+        s.full = false
+        s.ms += 1_800
+        assert bead(s, 0).at == 1_800
+        open(mut s)
+        assert bead(s, 0).at == -1
+        s.ms += 400
+        enter(mut s, .Idle)
+        assert bead(s, 0).at == -1
+        s.ms += 500
+        assert bead(s, 0).at == 0
+    }
+}
+
+test "a drop asks for its floor once, shortly before it lets go" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = hot(2)
+        s.ms += WELL_MS - 20
+        assert !wants_floor(s)
+        s.ms += 40
+        assert wants_floor(s)
+        s.looked = s.ms
+        s.ms += 300
+        assert !wants_floor(s)
+    }
+}
+
+test "only a window within reach catches a drop" {
+    let s = State {}
+    let edge = (s.geo.y + s.geo.notch_h).to_i64()
+    assert floor_under(s, 0) == 0.0
+    s.floors = [edge + 112, 0]
+    assert floor_under(s, 0) == 112.0 && floor_under(s, 1) == 0.0
+    s.floors = [edge + 12, edge + 900]
+    assert floor_under(s, 0) == 0.0 && floor_under(s, 1) == 0.0
+    let q = floor_question(s.geo)
+    assert q.len() == 4 && q[0] > q[1] && q[2] < q[3]
+}
+
+test "a drop touches down when it says it does" {
+    for k in 0..15u64 {
+        let floor = FLOOR_FROM + k.to_f32() * 10.0
+        assert std.f32.abs(fallen(air_time(floor)) + DROP_R - floor) < 0.1
+    }
+}
+
+test "the whole nosebleed fits into one canvas" {
+    let floors: Vec<f32> = [0.0, FLOOR_FROM, 112.0, FLOOR_TO]
+    for i in 0..floors.len() {
+        let at: i64 = -1
+        while at < LIFE_MS {
+            let c = ui.canvas.Ctx.new(ui.Rect { x: 0.0, y: 0.0, w: 200.0, h: NOSE_H }, 0u64)
+            paint_nosebleed(mut c, 128.0, at, floors[i])
+            assert c.dropped() == 0 && c.len() > 0
+            at += 9
+        }
+    }
+}

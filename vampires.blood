@@ -1,4 +1,4 @@
-/// Who is drinking the battery, and the nosebleed of a Mac that runs hot.
+/// Who is drinking the battery.
 namespace bloodynotch
 
 /// An app and the watts it and its helpers use right now.
@@ -128,34 +128,4 @@ priv fn draw_thirst(s: State, w: f32, mut v: ui.View<Msg>) {
             v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 6.0 } }) { mut v => v.text("t", "watts in all", cap_st(ink_2(), font(12.0), mut v)) }
         }
     }
-}
-
-// ---------------------------------------------------------------- nosebleed
-
-/// The Mac calls itself hot from here on: 2 is serious, 3 critical.
-const HOT: u64 = 2
-/// Length of one drop's life and of the wait for the next, in milliseconds.
-const DROP_MS: i64 = 1_900
-const DRY_MS: i64 = 1_700
-
-pub fn bleeding(s: State) -> bool { s.settings.bleed && s.heat >= HOT && s.phase is .Idle }
-
-/// Milliseconds into the current drop, or -1 between two.
-pub fn drop_at(s: State) -> i64 {
-    if !bleeding(s) { return -1 }
-    let at = s.ms % (DROP_MS + (if s.heat > HOT { 250 } else { DRY_MS }))
-    if at < DROP_MS { at } else { -1 }
-}
-
-/// A drop gathers under the notch, lets go, and falls.
-priv fn paint_nosebleed(mut c: ui.canvas.Ctx, x: f32, h: f32, at: i64) {
-    let u = at.to_f32() / DROP_MS.to_f32()
-    let grow = ui.clamp01(u / 0.55)
-    let fall = ui.clamp01((u - 0.55) / 0.45)
-    let hang = grow * (1.0 - ui.clamp01(fall * 4.0))
-    // The thread it hangs from, drying up once the drop has gone.
-    c.line(pt(x, -4.0), pt(x, 1.0 + 9.0 * hang), stroke(1.6 + 2.6 * hang, blood(1.0)))
-    let top = 2.0 + 7.0 * grow + (h - 24.0) * fall * fall
-    let side = 6.0 + 11.0 * grow
-    paint_drop(mut c, x, top, side, 1.0, blood(1.0 - ui.clamp01((fall - 0.72) / 0.28)), blood(0.0))
 }

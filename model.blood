@@ -227,6 +227,11 @@ pub struct State {
     pub drain_seen: bool = false
     /// How hot the Mac calls itself: 0 fine, 1 fair, 2 serious, 3 critical.
     pub heat: u64 = 0
+    /// When the nosebleed began, in Unix milliseconds.
+    pub bled_from: i64 = 0
+    /// Top edges of the windows under both nostrils, 0 for none, and when they were asked for.
+    pub floors: Vec<i64> = []
+    pub looked: i64 = 0
     pub lid: Lid = Lid {}
     /// When the windows were last photographed ahead of a dip, in Unix milliseconds.
     pub primed: i64 = 0

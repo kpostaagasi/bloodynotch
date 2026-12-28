@@ -1393,6 +1393,7 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"drain"]) { if (!staged()) drain_run(number != 0); }
         else if ([c isEqual:@"quit"]) drain_stake((pid_t)number);
         else if ([c isEqual:@"tone"]) flat_tone();
+        else if ([c isEqual:@"floor"]) find_floors(list_from(a));
         else return 0;
         return 1;
     }

@@ -226,6 +226,23 @@ static void check_screen(void) {
     }
 }
 
+/// Tells Blood whether the app in front fills the whole screen, on its own Space.
+@interface NTFullScreen : NSObject
+@end
+
+@implementation NTFullScreen
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)path; (void)object; (void)change; (void)context;
+    static BOOL was;
+    BOOL full = (NSApp.currentSystemPresentationOptions & NSApplicationPresentationFullScreen) != 0;
+    if (full == was) return;
+    was = full;
+    push_event(full ? @"full:1" : @"full:0");
+}
+
+@end
+
 /// Swallow shortcut presets: 0 control-option K, 1 control-option H, 2 control-option Space,
 /// 3 option-command K. Shift with the combination swallows everything. Returns 1 on success;
 /// on failure the old shortcuts stay registered and it returns 0.
@@ -290,6 +307,9 @@ int32_t nt_start(void) {
     [nc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; push_event(@"wake"); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *n) { (void)n; push_event(@"screen"); }];
+    static NTFullScreen *full;
+    full = [[NTFullScreen alloc] init];
+    [NSApp addObserver:full forKeyPath:@"currentSystemPresentationOptions" options:NSKeyValueObservingOptionInitial context:NULL];
     // Battery: the system tells us whenever the power source changes.
     CFRunLoopSourceRef power = IOPSNotificationCreateRunLoopSource(power_changed, NULL);
     if (power) { CFRunLoopAddSource(CFRunLoopGetMain(), power, kCFRunLoopCommonModes); CFRelease(power); }

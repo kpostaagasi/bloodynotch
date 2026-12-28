@@ -137,8 +137,6 @@ void shelf_run(BOOL on) {
 
 @end
 
-BOOL shelf_carrying(void) { return g_carried != 0; }
-
 void shelf_carry(uint64_t number, NSString *path) {
     if (g_carried || !path.length) return;
     static NTSource *source;

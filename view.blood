@@ -20,7 +20,8 @@ pub const APP_VERSION: str = "0.4.0"
 
 pub fn body_h(_s: State) -> f32 { PAGE_H }
 
-/// What the closed notch shows beside itself, most urgent first.
+/// What the closed notch shows beside itself, most urgent first. Over a full-screen app it keeps
+/// to what can't wait.
 @derive(Copy, Eq, std.Show)
 pub enum Wing { None, Level, Flash, Soon, Focus, Music, Held }
 
@@ -29,6 +30,7 @@ pub fn wing(s: State) -> Wing {
     else if flashing(s) { .Flash }
     else if soon(s) is .Some { .Soon }
     else if focus_left(s) > 0 { .Focus }
+    else if s.full { .None }
     else if s.settings.music && s.track.playing && !s.track.title.is_empty() { .Music }
     else if !s.items.is_empty() { .Held }
     else { .None }
@@ -442,7 +444,7 @@ priv fn answer(ix: u64, label: str, icon: str, right: str, w: f32, mut v: ui.Vie
         v.on_click(Msg.Pick { n: ix + 1 })
         if k > 0.004 { v.canvas_static("rise", ui.Size { w, h }) { mut c => paint_pool(mut c, w, h, h + 3.0 - (h + 9.0) * k, k * 5.0, 3.0 * (1.0 - k), ix.to_f32() * 70.0, blood(1.0)) } }
         v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 9.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            v.text("d", "${ix + 1}", cap_st(ui.Color.mix_srgb(ink_3(), ink(), k), number(13.0), mut v))
+            v.row("n", ui.Box { w: .Fixed { pt: 8.0 }, justify: .Center }) { mut v => v.text("d", "${ix + 1}", cap_st(ui.Color.mix_srgb(ink_3(), ink(), k), number(13.0), mut v)) }
             if !icon.is_empty() { app_icon("i", icon, 20.0, mut v) }
             let room = w - 24.0 - 18.0 - (if icon.is_empty() { 0.0 } else { 40.0 }) - (if right.is_empty() { 0.0 } else { 46.0 })
             line("l", label, room, ink(), font(12.5, ui.FACE_MEDIUM), mut v)

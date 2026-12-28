@@ -159,13 +159,16 @@ static void tick(void) {
     [sound play];
 }
 
+/// One press away from `now`, on whole steps, so repeated presses land on the system's own marks.
+static double stepped(double now, double step, BOOL up) { return MIN(1, MAX(0, round(now / step) * step + (up ? step : -step))); }
+
 /// Handles one press. NO leaves it to the system.
 static BOOL press(int key, double step) {
     if (key == NX_KEYTYPE_BRIGHTNESS_UP || key == NX_KEYTYPE_BRIGHTNESS_DOWN) {
         CGDirectDisplayID display = bright_display();
         float now = 0;
         if (!display || get_brightness(display, &now) != 0) return NO;
-        float to = (float)MIN(1, MAX(0, now + (key == NX_KEYTYPE_BRIGHTNESS_UP ? step : -step)));
+        float to = (float)stepped(now, step, key == NX_KEYTYPE_BRIGHTNESS_UP);
         if (put_brightness(display, to) != 0) return NO;
         show_level(@"brightness", to, NO);
         return YES;
@@ -178,10 +181,10 @@ static BOOL press(int key, double step) {
         off = !off;
         set_muted(g_output, off);
     } else {
-        // Whole steps, so repeated presses land on the same marks as the system's own.
-        now = round(now / step) * step + (key == NX_KEYTYPE_SOUND_UP ? step : -step);
-        now = MIN(1, MAX(0, now));
-        if (off) { set_muted(g_output, NO); off = NO; }
+        now = stepped(now, step, key == NX_KEYTYPE_SOUND_UP);
+        // Nothing left to hear counts as muted, as it does for the system.
+        off = now <= 0;
+        set_muted(g_output, off);
         set_volume(g_output, now);
     }
     show_level(@"volume", now, off);

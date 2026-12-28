@@ -4,6 +4,7 @@
 #import "nt.h"
 #import <IOKit/hidsystem/ev_keymap.h>
 #import <ImageIO/ImageIO.h>
+#include <fcntl.h>
 
 static const size_t ART_SIDE = 256;
 
@@ -124,6 +125,8 @@ static void start_helper(void) {
         });
     };
     g_unread = [NSMutableData data];
+    // Writing to a helper that has just ended must fail quietly instead of ending the app.
+    fcntl(in.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1);
     if (![task launchAndReturnError:nil]) { listen_to_players(); return; }
     g_task = task;
     g_commands = in.fileHandleForWriting;

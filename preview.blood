@@ -12,7 +12,7 @@ priv fn demo() -> State {
 }
 
 priv fn demo_track() -> Track {
-    Track { playing: true, title: "Everything in Its Right Place", artist: "Radiohead", app: "Music", path: "/System/Applications/Music.app", length: 251.0, at: 97.0, stamp: DEMO_NOW * 1_000 }
+    Track { playing: true, title: "Slow Tide", artist: "Paper Lanterns", app: "Music", path: "/System/Applications/Music.app", length: 251.0, at: 97.0, stamp: DEMO_NOW * 1_000 }
 }
 
 priv fn demo_items() -> Vec<Item> {
@@ -24,11 +24,12 @@ priv fn demo_items() -> Vec<Item> {
     ]
 }
 
-priv fn demo_day() -> Day {
+/// A made-up day around `at`, for pictures and recordings.
+pub fn demo_day(at: i64) -> Day {
     Day { access: 1, plans: [
-        Plan { id: "a", title: "Design review", start: DEMO_NOW + 480, end: DEMO_NOW + 2_280, color: 0x5E9BFF, link: "https://meet.example.com/x" },
-        Plan { id: "b", title: "Dentist", start: DEMO_NOW + 8_280, end: DEMO_NOW + 11_880, color: 0x57C785 },
-        Plan { id: "c", title: "Send the invoice", start: DEMO_NOW + 13_680, end: 0, todo: true, color: 0xFFB340 },
+        Plan { id: "a", title: "Design review", start: at + 780, end: at + 2_580, color: 0x5E9BFF, link: "https://meet.example.com/x" },
+        Plan { id: "b", title: "Dentist", start: at + 8_280, end: at + 11_880, color: 0x57C785 },
+        Plan { id: "c", title: "Send the invoice", start: at + 13_680, end: 0, todo: true, color: 0xFFB340 },
     ] }
 }
 
@@ -59,7 +60,7 @@ priv fn scene(name: str) -> State {
         else if name == "wing_charge" { flash(mut s, "drop", "82%") }
         else if name == "wing_focus" { s.items = demo_items(); s.items[0].focus = true; s.items[0].at = s.now.secs + 1_071 }
         else if name == "wing_held" { s.items = demo_items() }
-        else if name == "wing_soon" { s.day = demo_day() }
+        else if name == "wing_soon" { s.day = demo_day(DEMO_NOW - 300) }
         else if name == "peek" { s.track = demo_track(); peek(mut s, "", s.track.title, s.track.artist); s.peek_until += 9_000 }
         else { peek(mut s, "airpodspro", "AirPods Pro", "connected"); s.peek_until += 9_000 }
         return s
@@ -89,7 +90,7 @@ priv fn scene(name: str) -> State {
     if name == "lip" { s.phase = .Swallowing; return s }
     s.phase = .Open
     s.sound = Sound { volume: 0.62, outputs: [Output { id: 1, name: "AirPods Pro", kind: "bluetooth", current: true }, Output { id: 2, name: "MacBook Pro Speakers", kind: "builtin" }, Output { id: 3, name: "Studio Display", kind: "display" }] }
-    if name == "now" { s.track = demo_track(); s.day = demo_day() }
+    if name == "now" { s.track = demo_track(); s.day = demo_day(DEMO_NOW) }
     else if name == "now_empty" { s.day = Day { access: 0 } }
     else if name == "now_out" { s.track = demo_track(); s.track.playing = false; s.side = .Outputs }
     else if name == "hole" { s.page = .Hole; s.items = demo_items() }
@@ -100,6 +101,32 @@ priv fn scene(name: str) -> State {
     else if name == "shelf_drop" { s.page = .Shelf; s.dragging = true; s.over = true }
     s
 }
+
+/// A drawn cover: evening sun over rows of waves.
+priv fn demo_cover() -> buf<u8> {
+    let px = std.buf.filled<u8>(ART_PX * ART_PX * 4, 255u8)
+    for j in 0..ART_PX {
+        for i in 0..ART_PX {
+            // In a square of 600, y up.
+            let x = i.to_f32() * 600.0 / ART_PX.to_f32()
+            let y = 600.0 - j.to_f32() * 600.0 / ART_PX.to_f32()
+            let c: [f32; 3] = [15.0, 33.0, 51.0]
+            for k in 0..9u64 {
+                let f = k.to_f32()
+                let edge = ui.clamp01((8.5 - std.f32.abs(y - f * 62.0 + 30.0 - 26.0 * std.f32.sin(x / 70.0 + f * 0.8))) / 2.0)
+                c = [mix(c[0], 38.0 + 20.0 * f, edge), mix(c[1], 115.0 + 10.0 * f, edge), mix(c[2], 153.0, edge)]
+            }
+            let sun = ui.clamp01((75.0 - std.f32.sqrt((x - 435.0) * (x - 435.0) + (y - 445.0) * (y - 445.0))) / 2.0)
+            let at = (j * ART_PX + i) * 4
+            std.buf.set(mut px, at, mix(c[0], 250.0, sun).to_u8())
+            std.buf.set(mut px, at + 1, mix(c[1], 199.0, sun).to_u8())
+            std.buf.set(mut px, at + 2, mix(c[2], 107.0, sun).to_u8())
+        }
+    }
+    px
+}
+
+priv fn mix(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
 
 /// Draws one scene into `out`.
 priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
@@ -115,6 +142,14 @@ priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
         { mut _st, move _m, mut _c => {} },
     ) {
         turns += 1
+        if turns == 1 && !s.track.title.is_empty() {
+            let px = demo_cover()
+            let art = ui.ImageId.none()
+            let _ = r.with_window(1u8, |mut win| { art = win.upload_image(std.buf.slice_u8_mut(mut px, 0, ART_PX * ART_PX * 4), ART_PX, ART_PX) })
+            s.art = art
+            s.art_have = 1
+            s.track.art = 1
+        }
         r.wake_now()
         r.invalidate(1u8)
     }

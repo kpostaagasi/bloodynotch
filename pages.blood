@@ -45,9 +45,9 @@ priv fn draw_player(s: State, w: f32, mut v: ui.View<Msg>) {
             }
         }
         v.col("info", ui.Box { w: .Fixed { pt: col }, h: .Fixed { pt: ART }, gap: 0.0, align: .Start }) { mut v =>
-            line("title", if on { s.track.title.clone() } else { "Nothing playing" }, col, ink(), font(14.5, ui.FACE_SEMIBOLD), mut v)
+            line("title", if on { s.track.title.clone() } else if s.settings.music { "Nothing playing" } else { "Now playing is off" }, col, ink(), font(14.5, ui.FACE_SEMIBOLD), mut v)
             v.spacer("g0", .Fill, .Fixed { pt: 2.0 })
-            line("artist", if on { s.track.artist.clone() } else { "Any app or browser tab shows up here" }, col, ink_2(), font(12.0), mut v)
+            line("artist", if on { s.track.artist.clone() } else if s.settings.music { "Any app or browser tab shows up here" } else { "Turn it on in Settings, under Features" }, col, ink_2(), font(12.0), mut v)
             v.spacer("g1", .Fill, .Fixed { pt: 7.0 })
             draw_progress(s, col, mut v)
             v.spacer("g2", .Fill, .Fixed { pt: 5.0 })

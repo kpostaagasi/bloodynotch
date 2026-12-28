@@ -519,6 +519,20 @@ test "every shape fits in its window" {
     }
 }
 
+test "over a full-screen app only what cannot wait shows" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "full:1")
+        event(mut s, "now:{\"playing\":true,\"title\":\"Time\"}")
+        assert wing(s) is .None && !peeking(s)
+        s.day = Day { access: 1, plans: [meeting(s.now.secs + 120)] }
+        assert wing(s) is .Soon
+        s.day = Day {}
+        event(mut s, "full:0")
+        assert wing(s) is .Music
+    }
+}
+
 test "liquid stays within its swell" {
     for i in 0..200u64 {
         let y = swell(i.to_f32() * 7.0, i.to_f32() * 0.13, 3.0)

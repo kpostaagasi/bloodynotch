@@ -37,8 +37,6 @@ void shelf_thumb(uint64_t number, NSString *path);
 void shelf_forget(uint64_t number);
 void shelf_carry(uint64_t number, NSString *path);
 void shelf_airdrop(NSArray<NSString *> *paths);
-/// Whether a file from the shelf is being dragged out.
-BOOL shelf_carrying(void);
 
 /// Shows the camera in `frame` (screen coordinates), or stops it when `frame` is empty.
 void mirror_show(NSRect frame);

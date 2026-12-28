@@ -639,6 +639,24 @@ static BOOL shows_only(pid_t pid, NSSet<NSNumber *> *wids) {
     return only;
 }
 
+static BOOL tuck(AXUIElementRef w);
+
+/// Looks after apps that should be hidden. One that macOS has pulled to the front meanwhile is hidden
+/// again, and if it still won't go, its windows are minimized.
+static void stay_away(int tries) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 160 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        BOOL again = NO;
+        for (NSNumber *n in g_app_hidden.allObjects) {
+            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid_of(n.unsignedLongLongValue)];
+            if (!app || app.hidden) continue;
+            if (tries > 1) { [app hide]; again = YES; continue; }
+            tuck(window_ref(n.unsignedLongLongValue));
+            [g_app_hidden removeObject:n];
+        }
+        if (again) stay_away(tries - 1);
+    });
+}
+
 /// Windows about to be put away in one go. An app that loses all of its windows is hidden, which is
 /// instant and shows nothing; the others are left to `nt_put_away`.
 static void away_together(NSArray<NSNumber *> *wids) {
@@ -651,13 +669,15 @@ static void away_together(NSArray<NSNumber *> *wids) {
     BOOL *whole = calloc(pids.count, sizeof(BOOL));
     // Each app answers for itself, so they can all be asked at once.
     dispatch_apply(pids.count, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) { whole[i] = shows_only(pids[i].intValue, going); });
-    for (NSUInteger i = 0; i < pids.count; i++) {
+    // Back to front: when the app in front goes, macOS turns to the next one, which must be gone by then.
+    for (NSUInteger i = pids.count; i-- > 0;) {
         if (!whole[i]) continue;
-        // `hide` often answers NO and hides anyway; `nt_window_state` tells the truth afterwards.
+        // `hide` often answers NO and hides anyway; `stay_away` looks at what came of it.
         [[NSRunningApplication runningApplicationWithProcessIdentifier:pids[i].intValue] hide];
         for (NSNumber *n in wids) if (pid_of(n.unsignedLongLongValue) == pids[i].intValue) [g_app_hidden addObject:n];
     }
     free(whole);
+    stay_away(4);
 }
 
 /// Moves the window into the screen corner, where the Dock's own animation stays out of sight, and

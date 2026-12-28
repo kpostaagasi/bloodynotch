@@ -6,8 +6,6 @@ cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$PATH"
 app="$1"
 shift
-# blood refuses a package with symbolic links in it, and a published app contains some.
-rm -rf build/BloodyNotch.app
 mkdir -p build
 blood build bloodynotch.main -o build/bloodynotch "$@"
 # Loaded into /usr/bin/perl, which runs as arm64e; see native/now/now.m.

@@ -49,6 +49,40 @@ test "a lid closed on held windows gives them back when it opens" {
     assert l.rest == 84.0
 }
 
+test "a deep dip pours as well, and lifts once the screen is in sight" {
+    let l = standing(110.0)
+    assert swing(mut l, 13.0, 10_000, 500) is .Pour
+    assert swing(mut l, 50.0, 12_000, 300) is .None && l.poured
+    assert swing(mut l, 110.0, 12_600, 500) is .Lift
+    assert !l.poured && l.rest == 110.0
+}
+
+/// A hinge as it was read while somebody tried the trick: three dips, the second of them begun on the
+/// way back from the first. Milliseconds, and degrees.
+const HAND_MS: [i64; 52] = [
+    6_817, 6_931, 7_023, 7_137, 7_229, 7_334, 7_425, 7_533, 8_124, 8_221, 8_331, 8_435, 8_521, 8_628, 8_721, 8_833, 8_927, 9_040,
+    9_133, 9_226, 9_340, 9_429, 9_523, 9_637, 9_726, 10_528, 10_633, 10_725, 10_840, 11_033, 11_128, 11_239, 11_334, 11_425, 11_540,
+    11_633, 11_743, 11_836, 11_926, 12_037, 12_628, 12_734, 12_828, 12_932, 13_043, 14_441, 14_532, 14_642, 14_736, 14_829, 14_940, 15_032,
+]
+const HAND: [f32; 52] = [
+    115.0, 104.0, 86.0, 64.0, 41.0, 25.0, 16.0, 13.0, 17.0, 31.0, 49.0, 67.0, 84.0, 100.0, 110.0, 112.0, 108.0, 93.0,
+    73.0, 53.0, 48.0, 51.0, 56.0, 58.0, 60.0, 58.0, 46.0, 31.0, 27.0, 33.0, 49.0, 66.0, 84.0, 101.0, 112.0,
+    117.0, 120.0, 124.0, 130.0, 131.0, 124.0, 102.0, 71.0, 46.0, 39.0, 40.0, 48.0, 62.0, 78.0, 95.0, 105.0, 106.0,
+]
+
+test "three dips of a real hand pour three times" {
+    let l = standing(118.0)
+    let pours: u64 = 0
+    let lifts: u64 = 0
+    for k in 0..52u64 {
+        if l.move_to(HAND[k], HAND_MS[k]) is .Lift { lifts += 1 }
+        let stops = k == 51 || HAND_MS[k + 1] - HAND_MS[k] > 240
+        if stops && l.settle(HAND_MS[k] + 240) is .Pour { pours += 1 }
+    }
+    assert pours == 3 && lifts == 3
+    assert !l.poured && l.rest == 106.0
+}
+
 test "a slow change is only a new place for the screen" {
     let l = standing(110.0)
     assert swing(mut l, 88.0, 10_000, 3_000) is .None
@@ -81,5 +115,7 @@ test "the mouth opens with the lid" {
     let _ = l.move_to(100.0, 10_000)
     assert l.lean() > 0.4 && l.lean() < 0.7
     let _ = l.move_to(20.0, 10_100)
+    assert l.lean() == 1.0
+    let _ = l.move_to(5.0, 10_150)
     assert l.lean() == 0.0
 }

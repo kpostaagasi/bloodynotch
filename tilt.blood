@@ -7,8 +7,10 @@ const TIP: f32 = 16.0
 /// The windows come back this close to the old place, or this far above the lowest point.
 const BACK: f32 = 8.0
 const RISE: f32 = 12.0
-/// Below this the lid is being closed.
-const FLOOR: f32 = 40.0
+/// Not before the screen is up this far, so that somebody sees them climb out.
+const SEEN: f32 = 60.0
+/// Below this the lid is being closed. Hands dip it down to 12 degrees; macOS calls 6 closed.
+const FLOOR: f32 = 10.0
 /// The whole dip takes no longer than this, in milliseconds.
 const QUICK: i64 = 1_600
 
@@ -20,9 +22,10 @@ pub struct Lid {
     pub rest: f32 = 0.0
     /// When it left that place, in Unix milliseconds; 0 while it is there.
     pub left: i64 = 0
-    /// The windows are in the notch because of the lid, which has been as low as `low` since.
-    pub poured: bool = false
+    /// How low it has been since it left, or since it poured.
     pub low: f32 = 0.0
+    /// The windows are in the notch because of the lid.
+    pub poured: bool = false
 }
 
 @derive(Copy, Eq, std.Show)
@@ -43,6 +46,7 @@ pub fn Reading.from(report: str, now: i64) -> Reading {
 pub fn Lid.place(mut l: Lid, angle: f32) {
     l.angle = angle
     l.rest = angle
+    l.low = angle
     l.left = 0
     l.poured = false
 }
@@ -51,14 +55,18 @@ pub fn Lid.place(mut l: Lid, angle: f32) {
 pub fn Lid.move_to(mut l: Lid, angle: f32, ms: i64) -> Tilt {
     if l.angle < 0.0 { l.place(angle) }
     l.angle = angle
+    l.low = std.f32.min(l.low, angle)
     if l.poured {
-        l.low = std.f32.min(l.low, angle)
-        if angle < std.f32.min(l.rest - BACK, l.low + RISE) { return .None }
+        if angle < std.f32.min(l.rest - BACK, std.f32.max(l.low + RISE, SEEN)) { return .None }
         l.place(angle)
         return .Lift
     }
-    if angle > l.rest { l.rest = angle }
-    if angle >= l.rest - 3.0 { l.left = 0 } else if l.left == 0 { l.left = ms }
+    // More than half of the way back up: that dip is over, and the next one starts from here.
+    if angle > l.rest || angle - l.low > l.rest - angle { l.rest = angle }
+    if angle >= l.rest - 3.0 {
+        l.left = 0
+        l.low = angle
+    } else if l.left == 0 { l.left = ms }
     .None
 }
 

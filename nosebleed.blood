@@ -32,7 +32,7 @@ const NOSE_H: f32 = 214.0
 @derive(Copy)
 pub struct Bead { pub n: i64 = -1, pub at: i64 = -1 }
 
-pub fn bleeding(s: State) -> bool { s.settings.bleed && s.heat >= HOT && s.phase is .Idle && !s.full }
+pub fn bleeding(s: State) -> bool { s.settings.bleed && (s.heat >= HOT || s.sample) && s.phase is .Idle && !s.full }
 
 /// What nostril `side` is doing. Only a critical heat opens the second one.
 pub fn bead(s: State, side: u64) -> Bead {
@@ -62,6 +62,9 @@ pub fn bleed_pace(s: State) -> i64 {
 
 /// How far from the middle of the notch a nostril is, as a part of the notch's width.
 pub fn nostril(side: u64) -> f32 { if side == 0 { 0.14 } else { -0.14 } }
+
+/// Whether the one drop of a sample has come and gone.
+pub fn sampled(s: State) -> bool { s.sample && s.ms - s.bled_from >= LIFE_MS }
 
 /// Whether it is time to ask where the next drop will land: shortly before it breaks off.
 pub fn wants_floor(s: State) -> bool {

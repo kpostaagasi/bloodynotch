@@ -161,7 +161,7 @@ priv fn open(mut s: State) needs { Mac, std.sys.Fs } {
         .Music | .Soon => s.page = .Now
         .Held | .Focus => s.page = .Pool
         .Flat | .Pulse => s.page = .Pulse
-        .None => { if bleeding(s) { s.page = .Vampires } }
+        .None => { if bleeding(s) && s.heat >= HOT { s.page = .Vampires } }
         _ => {}
     }
     if !(s.page is .Vampires) && !pages(s).contains(s.page) { s.page = .Now }
@@ -809,7 +809,7 @@ pub fn flip(mut s: State, which: u64) {
         9 => { s.settings.agents = !s.settings.agents; if s.page is .Pulse { s.page = .Now } }
         10 => s.settings.flat_sound = !s.settings.flat_sound
         11 => s.settings.tilt = !s.settings.tilt
-        _ => s.settings.bleed = !s.settings.bleed
+        _ => { s.settings.bleed = !s.settings.bleed; s.sample = s.settings.bleed }
     }
 }
 
@@ -832,6 +832,7 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
         .Tick => tick(mut s)
         .Frame => {
             read_now(mut s)
+            if sampled(s) { s.sample = false }
             if wants_floor(s) {
                 s.looked = s.ms
                 let _ = Mac.send("floor", std.json.encode(floor_question(s.geo)))

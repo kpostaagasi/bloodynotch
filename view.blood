@@ -446,7 +446,7 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
                 pref("tilt", "Tilt to pour", how, p.tilt, col, Msg.Flip { which: 11 }, mut v)
                 pref("agents", "Agents have a pulse", "Claude Code, Codex, OpenCode and others, in any terminal.", p.agents, col, Msg.Flip { which: 9 }, mut v)
                 pref("tone", "Flatline tone", "One long beep when an agent stops while you are elsewhere.", p.flat_sound, col, Msg.Flip { which: 10 }, mut v)
-                pref("bleed", "Nosebleed", "The notch bleeds while this Mac runs hot.", p.bleed, col, Msg.Flip { which: 12 }, mut v)
+                pref("bleed", "Nosebleed", "The notch bleeds while this Mac runs hot. Switch it on to see a drop.", p.bleed, col, Msg.Flip { which: 12 }, mut v)
             } else if s.stab == 3 {
                 shortcut("one", "Swallow the window in front", hotkey_name(p.hotkey), col, mut v)
                 shortcut("all", "Swallow every window", "⇧${hotkey_name(p.hotkey)}", col, mut v)

@@ -107,3 +107,21 @@ test "the whole nosebleed fits into one canvas" {
         }
     }
 }
+
+test "switching it on shows one drop, once the panel is closed" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        enter(mut s, .Settings)
+        flip(mut s, 12)
+        assert !s.sample
+        flip(mut s, 12)
+        assert s.sample && !bleeding(s)
+        enter(mut s, .Idle)
+        assert bleeding(s) && !sampled(s)
+        s.ms = s.bled_from + BREAK_MS
+        assert bead(s, 0).at == BREAK_MS && bead(s, 1).at == -1 && !sampled(s)
+        s.ms = s.bled_from + LIFE_MS
+        assert sampled(s)
+    }
+}

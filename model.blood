@@ -229,6 +229,8 @@ pub struct State {
     pub heat: u64 = 0
     /// When the nosebleed began, in Unix milliseconds.
     pub bled_from: i64 = 0
+    /// Whether one drop is due although nothing is hot: somebody has just switched the nosebleed on.
+    pub sample: bool = false
     /// Top edges of the windows under both nostrils, 0 for none, and when they were asked for.
     pub floors: Vec<i64> = []
     pub looked: i64 = 0

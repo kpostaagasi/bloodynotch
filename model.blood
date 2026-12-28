@@ -225,6 +225,9 @@ pub struct State {
     pub cur_life: Vital = Vital {}
     pub drain: Drain = Drain {}
     pub drain_seen: bool = false
+    /// When the first of them showed up, and the way the blood in each vessel has come since.
+    pub drunk_from: i64 = 0
+    pub flowed: Vec<f32> = [0.0, 17.0, 34.0, 8.0]
     /// How hot the Mac calls itself: 0 fine, 1 fair, 2 serious, 3 critical.
     pub heat: u64 = 0
     /// When the nosebleed began, in Unix milliseconds.

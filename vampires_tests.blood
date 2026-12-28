@@ -41,3 +41,36 @@ test "pointing at an app offers a stake, and the stake can be clicked" {
     w.input_with(mut t, ui.Input.Up { x, y: icon }, tried_draw, tried_on)
     assert t.went == 2
 }
+
+test "another reading changes the pace, not the place of the blood" {
+    let s = State { drain: demo_drain() }
+    s.flow(1.0)
+    let at = s.flowed[1]
+    s.drain.apps[1].watts = 2.3
+    s.flow(0.0)
+    assert s.flowed[1] == at
+    s.flow(0.1)
+    assert s.flowed[1] > at + 7.0 && s.flowed[1] < at + 8.0
+}
+
+test "every vessel ends in its app and keeps clear of the next one" {
+    for i in 0..4u64 {
+        let v = vessel(i)
+        assert std.f32.abs(v.x[STEPS] - CELL_W * (i.to_f32() + 0.5)) < 0.01 && v.y[STEPS] > MOUTH_Y
+    }
+    // Where the second one runs, the first and thickest is above it.
+    let far = vessel(0)
+    let near = vessel(1)
+    let j: u64 = 0
+    for k in 12..STEPS {
+        while j < STEPS && far.x[j] > near.x[k] { j += 1 }
+        assert far.y[j] < near.y[k] - 3.0
+    }
+}
+
+test "an app swells when a gulp arrives and is itself again before the next" {
+    let long = vessel(0).length()
+    assert swallow(long, long, 1.0) < 0.01
+    assert swallow(long + 8.0, long, 1.0) > 0.5
+    assert swallow(long + 30.0, long, 1.0) == 0.0
+}

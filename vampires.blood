@@ -40,41 +40,127 @@ const SIP: f64 = 0.02
 
 const CELL_W: f32 = 92.0
 const CELLS_X: f32 = 254.0
-/// Where the drops hang from and where they land, below the notch.
-const VEIN_Y: f32 = 7.0
+/// Where the vessels end below the notch, and where they leave the battery, counted in cells.
 const MOUTH_Y: f32 = 42.0
+const BATTERY: f32 = 2.9
 
-/// The battery bleeds into the apps: the thicker the drip, the more they drink.
+/// Points between two gulps in a vessel.
+const GULP_GAP: f32 = 54.0
+/// Seconds an app needs to swallow one.
+const GULP_SECS: f32 = 0.32
+/// Milliseconds the vessels take to grow from the battery to the apps.
+const GROW_MS: i64 = 650
+
+/// How thirsty app `i` is beside the thirstiest: 1 for that one, near 0 for a sip.
+priv fn thirst(d: Drain, i: u64) -> f32 {
+    if i >= d.apps.len() { return 0.0 }
+    std.f32.sqrt(ui.clamp01(d.apps[i].watts.to_f32() / std.f32.max(d.apps[0].watts.to_f32(), 0.001)))
+}
+
+/// Points a gulp travels in a second.
+priv fn gulp_speed(part: f32) -> f32 { 30.0 + 45.0 * part }
+
+/// Moves the blood on by `secs`. The way it has come is added up, so another reading changes how
+/// fast it flows and never where it is.
+pub fn State.flow(mut s: State, secs: f32) {
+    for i in 0..s.flowed.len() { s.flowed[i] = std.f32.rem_euclid(s.flowed[i] + secs * gulp_speed(thirst(s.drain, i)), GULP_GAP * 100.0) }
+}
+
+/// How far the vessels have grown, 0 to 1.
+priv fn grown_veins(s: State) -> f32 {
+    let u = ui.clamp01((s.ms - s.drunk_from).to_f32() / GROW_MS.to_f32())
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// The middle of a vessel as short steps, with the way covered up to each.
+pub struct Vessel { pub x: Vec<f32> = [], pub y: Vec<f32> = [], pub far: Vec<f32> = [] }
+
+const STEPS: u64 = 40
+
+/// From the battery to app `i`. The farther one runs above the nearer one, so they never share a way.
+pub fn vessel(i: u64) -> Vessel {
+    let to = CELL_W * (i.to_f32() + 0.5)
+    let from = CELL_W * BATTERY + (i.to_f32() - 1.5) * 1.6
+    let off = ui.clamp01(std.f32.abs(CELL_W * BATTERY - to) / (CELL_W * 2.4))
+    let out = Vessel {}
+    let way: f32 = 0.0
+    for k in 0..STEPS + 1 {
+        let t = k.to_f32() / STEPS.to_f32()
+        let u = 1.0 - t
+        let a = u * u * u + 3.0 * u * u * t
+        let x = from * a + to * (1.0 - a)
+        let y = -7.0 * u * u * u + 3.0 * u * u * t * (24.0 - 21.0 * off) + 3.0 * u * t * t * (10.0 - 10.0 * off) + t * t * t * (MOUTH_Y + 2.0)
+        if k > 0 {
+            let dx = x - out.x[k - 1]
+            let dy = y - out.y[k - 1]
+            way += std.f32.sqrt(dx * dx + dy * dy)
+        }
+        out.x.push(x)
+        out.y.push(y)
+        out.far.push(way)
+    }
+    out
+}
+
+pub fn Vessel.length(v: Vessel) -> f32 { v.far[v.far.len() - 1] }
+
+/// The point `way` along the vessel.
+priv fn along(v: Vessel, way: f32) -> ui.canvas.Pt {
+    let j: u64 = 1
+    while j < STEPS && v.far[j] < way { j += 1 }
+    let f = ui.clamp01((way - v.far[j - 1]) / std.f32.max(v.far[j] - v.far[j - 1], 0.001))
+    pt(v.x[j - 1] + (v.x[j] - v.x[j - 1]) * f, v.y[j - 1] + (v.y[j] - v.y[j - 1]) * f)
+}
+
+/// How far an app swells from the gulp that has just reached it, 0 to 1.
+pub fn swallow(flowed: f32, length: f32, part: f32) -> f32 {
+    let since = std.f32.rem_euclid(flowed - length, GULP_GAP) / gulp_speed(part) / GULP_SECS
+    if since >= 1.0 { 0.0 } else { std.f32.sin(PI * since) * (1.0 - since) * 1.6 }
+}
+
+/// The battery bleeds into the apps: the thicker the vessel and the bigger the gulps, the more they drink.
 priv fn draw_vampires(s: State, w: f32, mut v: ui.View<Msg>) {
     let nh = s.geo.notch_h
     let n = if s.drain.apps.len() > 4 { 4u64 } else { s.drain.apps.len() }
     v.col("said", ui.Box { w: .Fixed { pt: w }, gap: 0.0, pad: ui.Insets { left: 20.0, top: nh + 14.0 } }) { mut v => draw_thirst(s, 218.0, mut v) }
     if n == 0 { return }
-    let most = s.drain.apps[0].watts.to_f32()
-    v.col("veins", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: CELLS_X, top: nh } }) { mut v =>
-        v.canvas("v", ui.Size { w: CELL_W * 4.0, h: MOUTH_Y + 10.0 }) { mut c, _ =>
-            let last = CELL_W * ((n - 1).to_f32() + 0.5)
-            c.line(pt(CELL_W * 0.5, VEIN_Y), pt(std.f32.max(last, CELL_W * 2.9), VEIN_Y), stroke(3.0, blood(1.0)))
-            // It comes from the battery in the header.
-            c.line(pt(CELL_W * 2.9, -6.0), pt(CELL_W * 2.9, VEIN_Y), stroke(3.0, blood(1.0)))
-            for i in 0..n {
-                let part = std.f32.sqrt(s.drain.apps[i].watts.to_f32() / std.f32.max(most, 0.001))
-                paint_sip(mut c, CELL_W * (i.to_f32() + 0.5), VEIN_Y, MOUTH_Y, 1.6 + 5.4 * part, 0.35 + 0.65 * part, s.t, i.to_f32() * 0.37)
-            }
+    let grow = grown_veins(s)
+    // The thirstiest is drawn last and lies on top. Each has a canvas of its own, which holds only so many strokes.
+    for k in 0..n {
+        let i = n - 1 - k
+        let part = v.spring("sip${i}", thirst(s.drain, i), motion.SETTLE)
+        v.col_at("veins", i, ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: CELLS_X, top: nh } }) { mut v =>
+            v.canvas("v", ui.Size { w: CELL_W * 4.0, h: MOUTH_Y + 10.0 }) { mut c, _ => paint_vessel(mut c, vessel(i), part, s.flowed[i], grow) }
         }
     }
-    v.row("cells", ui.Box { w: .Fixed { pt: w }, align: .Start, pad: ui.Insets { left: CELLS_X, top: nh + MOUTH_Y - 4.0 } }) { mut v =>
+    let there = v.style(ui.Style { opacity: ui.clamp01((grow - 0.55) / 0.45) })
+    v.row("cells", ui.Box { w: .Fixed { pt: w }, align: .Start, pad: ui.Insets { left: CELLS_X, top: nh + MOUTH_Y - 4.0 }, style: there }) { mut v =>
         for i in 0..n { draw_drinker(s, i, mut v) }
     }
 }
 
-/// A drip from `y0` to `y1` with drops running down it, faster for the thirsty.
-priv fn paint_sip(mut c: ui.canvas.Ctx, x: f32, y0: f32, y1: f32, wide: f32, pace: f32, t: f32, shift: f32) {
-    c.line(pt(x, y0), pt(x, y1), stroke(wide * 0.62, blood(1.0)))
-    for k in 0..3u64 {
-        let u = std.f32.rem_euclid(t * pace + shift + k.to_f32() / 3.0, 1.0)
-        let y = y0 + (y1 - y0) * u * (0.55 + 0.45 * u)
-        c.line(pt(x, y - wide * 0.5), pt(x, y + wide * 0.35), stroke(wide * 1.18, blood(1.0)))
+/// A dark vessel, grown as far as `grow`, with gulps of blood on their way down.
+priv fn paint_vessel(mut c: ui.canvas.Ctx, v: Vessel, part: f32, flowed: f32, grow: f32) {
+    let end = v.length() * grow
+    let wide = 1.5 + 3.7 * part
+    for k in 0..STEPS { if v.far[k] < end { c.line(pt(v.x[k], v.y[k]), along(v, std.f32.min(v.far[k + 1], end)), stroke(wide, clot(1.0))) } }
+    let half = 12.0 + 7.0 * part
+    let slices: u64 = 20
+    let mid = std.f32.rem_euclid(flowed, GULP_GAP)
+    while mid < end + half {
+        for k in 0..slices {
+            // -1 to 1 through the gulp: full in the middle, gone at both ends.
+            let a = -1.0 + 2.0 * k.to_f32() / slices.to_f32()
+            let e = a + 1.0 / slices.to_f32()
+            let from = mid + a * half
+            let to = from + 2.0 * half / slices.to_f32()
+            if from < 0.0 || to > end { continue }
+            let body = 1.0 - e * e
+            // Still small where it leaves the battery.
+            let size = (wide * 1.6 + 0.9) * body * std.f32.sqrt(std.f32.sqrt(body)) * ui.clamp01(0.35 + from / 45.0)
+            c.line(along(v, from), along(v, to), stroke(size, blood(1.0)))
+        }
+        mid += GULP_GAP
     }
 }
 
@@ -85,7 +171,10 @@ priv fn draw_drinker(s: State, i: u64, mut v: ui.View<Msg>) {
         // Only what can be clicked knows about the pointer.
         v.on_click(Msg.GoTo { pid: d.pid })
         v.describe_click_label("Go to ${d.app}")
-        app_icon("ic", d.path, 42.0, mut v)
+        // Each gulp that arrives goes down visibly.
+        let part = thirst(s.drain, i)
+        let full = v.style(ui.Style { scale: 1.0 + (0.03 + 0.07 * part) * swallow(s.flowed[i], vessel(i).length(), part) })
+        v.row("sw", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fixed { pt: 42.0 }, style: full }) { mut v => app_icon("ic", d.path, 42.0, mut v) }
         line("n", d.app, CELL_W - 8.0, if hot { ink() } else { ink_2() }, font(11.0, ui.FACE_MEDIUM), mut v)
         v.row("low", ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
             if hot { pill("st", "", "Stake it", .Red, Msg.Stake { pid: d.pid }, mut v) }

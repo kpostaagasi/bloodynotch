@@ -59,7 +59,11 @@ priv fn read_now(mut s: State) needs { std.sys.Clock } {
     let ms = ns / 1_000_000
     let step = ms - s.ms
     // Animation time runs only while frames are drawn, so liquid never jumps after a rest.
-    if step > 0 { s.t += (if step < 60 { step } else { 16 }).to_f32() / 1000.0 }
+    if step > 0 {
+        let secs = (if step < 60 { step } else { 16 }).to_f32() / 1000.0
+        s.t += secs
+        if s.drain_on { s.flow(secs) }
+    }
     s.ms = ms
     let secs = ns / 1_000_000_000
     if secs == s.now.secs { return }
@@ -726,9 +730,11 @@ priv fn news(mut s: State, e: str) {
     }
     else if e.starts_with("day:") { if !s.staged { s.day = std.json.decode(e[4..]) ?? Day {} } }
     else if e.starts_with("drain:") {
+        let nobody = s.drain.apps.is_empty()
         s.drain = std.json.decode(e[6..]) ?? Drain {}
         s.drain.apps.retain { d => d.watts >= SIP }
         s.drain_seen = true
+        if nobody { s.drunk_from = s.ms }
     }
     else if e.starts_with("tasks:") {
         let d: Day = std.json.decode(e[6..]) ?? Day { access: 2 }
@@ -1086,7 +1092,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     sh.on_quit(.Quit)
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
     // Liquid that only drifts needs fewer frames; springs draw theirs whenever they move.
-    let slow = s.phase is .Open && s.page is .Now | .Pulse | .Vampires
+    let slow = s.phase is .Open && s.page is .Now | .Pulse
     if alive(s) { sh.every("frame", std.time.millis(if slow { 33 } else { 16 }), .Frame) }
     else if s.phase is .Idle && wing(s) is .Pulse { sh.every("beat", std.time.millis(60), .Frame) }
     else if s.phase is .Idle && wing(s) is .Music { sh.every("drip", std.time.millis(40), .Frame) }

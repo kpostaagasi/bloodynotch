@@ -155,6 +155,7 @@ priv fn scene(name: str) -> State {
     else if name == "pulse_two" { s.page = .Pulse; s.lives = [demo_lives()[0].clone(), demo_lives()[1].clone()]; s.ms += 640 }
     else if name == "pulse_empty" { s.page = .Pulse }
     else if name == "vampires" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true }
+    else if name == "vampires_grow" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true; s.drunk_from = s.ms - 300 }
     else if name == "vampires_ac" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true; s.power.plugged = true; s.power.charging = true }
     else if name == "vampires_none" { s.page = .Vampires; s.drain_seen = true }
     else if name == "shelf" { s.page = .Shelf; s.shelf = demo_files() }
@@ -223,7 +224,7 @@ priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
 pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
     let names: Vec<str> = [
         "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop",
-        "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_ac", "vampires_none",
+        "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
         "set0", "set1", "set2", "set3", "set4", "set5", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
         "hello0", "hello1", "hello2", "hello3", "lip", "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon",
         "wing_pulse", "wing_pulses", "wing_flat", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed2500", "wing_bleed3000", "wing_mouth", "peek", "peek_device",

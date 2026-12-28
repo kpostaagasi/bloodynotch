@@ -63,6 +63,18 @@ test "it does not drip into films, and starts afresh when a panel closes" {
     }
 }
 
+test "a hot notch opens on the drinkers, a cool one does not" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = hot(2)
+        open(mut s)
+        assert s.page is .Vampires
+        event(mut s, "leave")
+        event(mut s, "heat:1")
+        open(mut s)
+        assert s.page is .Now
+    }
+}
+
 test "a drop asks for its floor once, shortly before it lets go" {
     provide { CalmMac, std.sys.MemFs } {
         let s = hot(2)

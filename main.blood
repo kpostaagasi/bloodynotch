@@ -741,6 +741,8 @@ priv fn news(mut s: State, e: str) {
         if s.heat >= HOT && was < HOT && s.settings.bleed && s.phase is .Idle && !s.full { peek(mut s, "thermometer.high", "This Mac is running hot", "see who drinks") }
         // The first drop waits for the message to leave.
         if s.heat != was { s.bled_from = std.num.max(s.ms, s.peek_until) }
+        // It opened on the drinkers because of the heat. That is over.
+        if s.heat < HOT && was >= HOT && s.phase is .Idle && s.page is .Vampires { s.page = .Now }
     }
     else if e.starts_with("floor:") { s.floors = std.json.decode(e[6..]) ?? [] }
 }

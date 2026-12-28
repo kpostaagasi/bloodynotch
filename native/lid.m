@@ -61,7 +61,8 @@ static int ask(IOHIDDeviceRef device) {
 }
 
 - (void)say:(NSString *)event {
-    NSString *text = [NSString stringWithFormat:@"%@:%d", event, self.angle];
+    // The moment goes along, because the app may be busy when it hears of it.
+    NSString *text = [NSString stringWithFormat:@"%@:[%d,%lld]", event, self.angle, (long long)(NSDate.date.timeIntervalSince1970 * 1000)];
     // Nobody wants to hear from a sensor that has been switched off meanwhile.
     dispatch_async(dispatch_get_main_queue(), ^{ if (g_hinge == self) push_event(text); });
 }

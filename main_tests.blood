@@ -638,6 +638,22 @@ test "tilting pours everything, lifting brings it back" {
     }
 }
 
+test "a dip counts by the clock of the hinge, not by when the app gets to it" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.settings.tilt = true
+        s.ms = 1_000_000
+        event(mut s, "lidhere:[110,1000000]")
+        // The app was busy: everything arrives at once, three seconds late.
+        s.ms = 1_013_000
+        event(mut s, "lid:[104,1010000]")
+        event(mut s, "lid:[90,1010300]")
+        s.ms = 1_016_000
+        event(mut s, "lidstill:[90,1010540]")
+        assert s.phase is .Shooting && s.lid.poured
+    }
+}
+
 test "a lid lifted during the fall is not forgotten" {
     provide { CalmMac, std.sys.MemFs } {
         let s = rested()

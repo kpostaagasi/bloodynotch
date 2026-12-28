@@ -28,6 +28,17 @@ pub struct Lid {
 @derive(Copy, Eq, std.Show)
 pub enum Tilt { None, Pour, Lift }
 
+/// What the hinge reports: degrees, and the moment they were read, in Unix milliseconds.
+@derive(Copy)
+pub struct Reading { pub angle: f32, pub ms: i64 }
+
+/// Reads `[90,1766925164123]`. A script may send just the degrees, which then count from `now`.
+pub fn Reading.from(report: str, now: i64) -> Reading {
+    let both: Vec<i64> = std.json.decode(report) ?? []
+    if both.len() == 2 { return Reading { angle: both[0].to_f32(), ms: both[1] } }
+    Reading { angle: (std.num.parse_i64(report) ?? -1).to_f32(), ms: now }
+}
+
 /// The lid stands at `angle`, and whatever happened before is over.
 pub fn Lid.place(mut l: Lid, angle: f32) {
     l.angle = angle

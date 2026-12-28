@@ -604,9 +604,9 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e.starts_with("thumb:") { s.thumbs_due.push(std.num.parse_u64(e[6..]) ?? 0) }
     else if e.starts_with("art:") { s.art_due = std.num.parse_u64(e[4..]) ?? 0 }
     else if e == "nocamera" { if s.side is .Mirror { s.side = .Agenda; tell(mut s, .Camera) } }
-    else if e.starts_with("lidhere:") { s.lid.place(s_lid(e[8..])) }
-    else if e.starts_with("lid:") { tilted(mut s, s_lid(e[4..]), true) }
-    else if e.starts_with("lidstill:") { tilted(mut s, s_lid(e[9..]), false) }
+    else if e.starts_with("lidhere:") { s.lid.place(Reading.from(e[8..], s.ms).angle) }
+    else if e.starts_with("lid:") { tilted(mut s, Reading.from(e[4..], s.ms), true) }
+    else if e.starts_with("lidstill:") { tilted(mut s, Reading.from(e[9..], s.ms), false) }
     else if e.starts_with("pulse:") { listen(mut s, std.json.decode(e[6..]) ?? []) }
     else if e.starts_with("front:") {
         s.front = std.num.parse_u64(e[6..]) ?? 0
@@ -620,14 +620,12 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else { news(mut s, e) }
 }
 
-priv fn s_lid(text: str) -> f32 { (std.num.parse_i64(text) ?? -1).to_f32() }
-
-/// The lid moved to `angle`, or stopped there.
-priv fn tilted(mut s: State, angle: f32, moving: bool) needs { Mac, std.sys.Fs } {
+/// The lid moved, or stopped.
+priv fn tilted(mut s: State, r: Reading, moving: bool) needs { Mac, std.sys.Fs } {
     // What was poured in a rehearsal is over once the card or the settings are closed.
     if s.phase is .Idle | .Open { settle_lid(mut s) }
-    let ms = s.ms
-    let turn = if moving { s.lid.move_to(angle, ms) } else { s.lid.settle(ms) }
+    let ms = r.ms
+    let turn = if moving { s.lid.move_to(r.angle, ms) } else { s.lid.settle(ms) }
     // In the first-run card and in the settings the trick is only rehearsed.
     if !s.settings.tilt || s.phase is .Onboarding | .Settings { return }
     // Pictures taken on the way down let the windows fall the moment the lid stops.

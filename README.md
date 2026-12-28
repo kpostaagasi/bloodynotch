@@ -4,7 +4,7 @@
 
 # BloodyNotch
 
-**One notch for everything: music, calendar, files, volume, brightness.<br>It also drinks your windows and gives them back on time.**
+**One notch for everything: music, calendar, files, volume, your agents.<br>It also drinks your windows and gives them back on time.**
 
 [![Release](https://img.shields.io/github/v/release/kpostaagasi/bloodynotch?style=flat-square&color=dc1f3a&label=release)](https://github.com/kpostaagasi/bloodynotch/releases/latest)
 [![Check](https://img.shields.io/github/actions/workflow/status/kpostaagasi/bloodynotch/check.yml?branch=main&style=flat-square&label=check)](https://github.com/kpostaagasi/bloodynotch/actions/workflows/check.yml)
@@ -12,13 +12,16 @@
 [![Written in Blood](https://img.shields.io/badge/written_in-Blood-7a0e22?style=flat-square)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/github/license/kpostaagasi/bloodynotch?style=flat-square&color=555)](LICENSE)
 
-<img src="docs/demo.gif" width="860" alt="A song shows up in the notch. A document window turns to blood and drains into it, and a panel asks when it should come back. The open notch shows the player and the day, then a pool where the window floats. One click and the window climbs out again.">
+<img src="docs/tilt.webp" width="860" alt="The lid of a MacBook dips from 110 to 88 degrees. Six windows turn to blood one after another and run into the notch. The lid rises and they climb out again."><br>
+<sub>The screen is recorded from the app, the MacBook around it is drawn.</sub>
 
-[**Download for Mac**](https://github.com/kpostaagasi/bloodynotch/releases/latest/download/BloodyNotch.zip) · [Homebrew](#install) · [What it does](#what-it-does) · [How it works](#how-it-works) · [Roadmap](#roadmap)
+[**Download for Mac**](https://github.com/kpostaagasi/bloodynotch/releases/latest/download/BloodyNotch.zip) · [Homebrew](#install) · [Its own tricks](#its-own-tricks) · [The everyday parts](#the-everyday-parts) · [How it works](#how-it-works)
 
 </div>
 
-Notch apps usually do one thing each, and you can only run one of them. BloodyNotch puts the useful ones in a single native app, then adds something of its own: press <kbd>⌃</kbd><kbd>⌥</kbd><kbd>K</kbd> and the window in front drains into the notch until the moment you want it back.
+There's an angle sensor in the hinge of your MacBook. Dip the lid a little and every window on the screen runs into the notch. Lift it and they climb out again.
+
+Notch apps usually do one thing each, and you can only run one of them. BloodyNotch does the everyday jobs in one native app: music, your day, files, volume and brightness. It also keeps an eye on your coding agents.
 
 It's free, notarized by Apple, and has no network code.
 
@@ -34,7 +37,36 @@ brew install --cask bloodynotch
 
 Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest/download/BloodyNotch.zip), unzip it and drag **BloodyNotch.app** to Applications.
 
-## What it does
+## Its own tricks
+
+<table>
+<tr>
+<td width="50%"><img src="docs/demo.webp" alt="A document turns to blood and drains into the notch, which asks when it should come back. Later the open notch shows it floating in a pool. One click and the document climbs out again."></td>
+<td width="50%"><img src="docs/done.webp" alt="A terminal with a working agent drains into the notch. When the agent is done, the terminal climbs out by itself."></td>
+</tr>
+<tr>
+<td valign="top"><b>Swallow.</b> Press <kbd>⌃</kbd><kbd>⌥</kbd><kbd>K</kbd> and the window in front drains into the notch. Say when you want it back, or fish it out of the pool any time.</td>
+<td valign="top"><b>Back when it's done.</b> Swallow a terminal and press 7. It climbs out when the command finishes or the agent stops. Keys 1 to 6 are times, 8 waits for an app to open.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/pulse.webp" alt="A heartbeat beside the notch goes flat, and the notch says Codex is waiting. The open notch shows a heart monitor for each of three agents, two of them beating."></td>
+<td width="50%"><img src="docs/vampires.png" alt="Blood drips from the battery into four app icons, thickest into the one that uses the most power"></td>
+</tr>
+<tr>
+<td valign="top"><b>Pulse.</b> Every AI agent in your terminals gets a heart monitor. The beats are real, one for each second its screen moved. A flat line means it's waiting for you. Nothing to set up.</td>
+<td valign="top"><b>Vampires.</b> Click the charge to see which apps drink your battery right now, in watts. Point at one and drive a stake through it.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/ransom.png" alt="The notch says: First, send the invoice. That was the deal."></td>
+<td width="50%"><img src="docs/nosebleed.png" alt="A closed notch with a drop of blood falling from it"></td>
+</tr>
+<tr>
+<td valign="top"><b>Ransom.</b> Press 9 and pick a reminder. The notch keeps the window until you tick that off, on this Mac or on your phone.</td>
+<td valign="top"><b>Nosebleed.</b> When your Mac runs hot, the notch bleeds.</td>
+</tr>
+</table>
+
+## The everyday parts
 
 <table>
 <tr>
@@ -46,16 +78,8 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 <td valign="top"><b>Pool.</b> The windows it holds float on what the notch has drunk, each with its return time. Click one to have it now.</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/picker.png" alt="Panel asking when Safari should come back, with six numbered answers"></td>
-<td width="50%"><img src="docs/settings.png" alt="Settings with a switch for every feature"></td>
-</tr>
-<tr>
-<td valign="top"><b>Later.</b> Press 1 to 6: in 20 minutes, this evening, on Monday, or when a certain app opens.</td>
-<td valign="top"><b>Yours.</b> Every part has a switch. Keep the ones you use, pick a shortcut, and list the apps the notch should never touch.</td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/shelf.gif" alt="Two files are dragged into the notch, which fills with blood as they come near. One is dragged out again onto the desktop."></td>
-<td width="50%"><img src="docs/closed.png" alt="Six closed notches showing music, volume, focus time, the next window, a meeting and the charge"></td>
+<td width="50%"><img src="docs/shelf.webp" alt="Two files are dragged into the notch, which fills with blood as they come near. One is dragged out again onto the desktop."></td>
+<td width="50%"><img src="docs/closed.png" alt="Eight closed notches showing music, a heartbeat, a flat line, volume, focus time, the next window, a meeting and the charge"></td>
 </tr>
 <tr>
 <td valign="top"><b>Shelf.</b> Drag files onto the notch and they wait there, even after a restart. Drag them out again, or send the lot with AirDrop.</td>
@@ -67,6 +91,7 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 - **Focus for 25 or 50 minutes.** Every window goes in, the notch counts down, and a chime brings them all back.
 - **No interruptions mid-sentence.** A window that's due waits until you've stopped typing and clicking for two seconds.
 - **Audio devices.** See when your headphones take over, and switch the output beside the player.
+- **Yours.** Every part has a switch. Keep the ones you use, pick a shortcut, and list the apps the notch should never touch.
 - **Small things.** A mirror for a last look before a call, a switch that keeps the Mac awake, reminders you can tick off, the charge when you plug in.
 - **Quiet in full screen.** Films and slides keep the notch to themselves; only levels, focus time and the next meeting still show.
 
@@ -76,7 +101,8 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 | Swipe left or right in the open notch | Turn the page |
 | <kbd>⌃</kbd><kbd>⌥</kbd><kbd>K</kbd> | Swallow the window in front |
 | <kbd>⇧</kbd><kbd>⌃</kbd><kbd>⌥</kbd><kbd>K</kbd> | Swallow every window on screen |
-| <kbd>1</kbd> to <kbd>6</kbd> | Choose when it comes back |
+| Dip the lid, once you've turned it on | Pour every window in; lift the lid and they return |
+| <kbd>1</kbd> to <kbd>9</kbd> | Choose when it comes back |
 | <kbd>Esc</kbd> | Give it straight back |
 | Drag a file to the notch | Put it on the shelf |
 
@@ -88,7 +114,7 @@ macOS asks for each one the first time you use the part that needs it. Everythin
 |---|---|
 | Accessibility | Putting windows away and bringing them back; the volume and brightness keys |
 | Screen Recording | Drawing the window as it falls. The picture stays in memory |
-| Calendar, Reminders | Your day beside the player |
+| Calendar, Reminders | Your day beside the player; ransom |
 | Camera | The mirror, only while it's open |
 
 ## FAQ
@@ -103,6 +129,26 @@ Quitting puts every window back first. The list of held windows is also saved to
 <summary><b>What if I close the app whose window is inside?</b></summary>
 
 BloodyNotch reopens that app when the window is due, along with its document if macOS shared the document's address.
+</details>
+
+<details>
+<summary><b>How does it know what an agent is doing?</b></summary>
+
+macOS notes when each terminal was last written to and last typed into. An agent at work draws all the time, even while it waits for a command. One that is done, or has a question, draws nothing. BloodyNotch looks at those two times once a second and never at what the terminal says.
+
+It knows Claude Code, Codex, OpenCode, omp, Pi, Hermes, Antigravity, Gemini, DeepSeek Harness, Cursor, Copilot, Amp, Droid, Goose, Aider, Crush, Qwen Code, Kimi, Grok, Kiro, Cline, Kilo Code, Auggie and OpenHands by name. Agents kept on other machines with Herdr Core show up too. Missing yours? It's one line in [`pulse.blood`](pulse.blood).
+</details>
+
+<details>
+<summary><b>Which Macs can be tilted?</b></summary>
+
+MacBooks with an angle sensor in the hinge. That's most of them with Apple silicon, but not the first Air or the 13-inch Pro. Settings, Tricks shows the angle if yours has one. Tilting is off until you switch it on, and closing the lid or moving the screen slowly does nothing.
+</details>
+
+<details>
+<summary><b>How exact are the watts?</b></summary>
+
+They are the processor energy macOS counts for an app and its helpers. The display and the graphics chip are not in there, so take them as a ranking.
 </details>
 
 <details>
@@ -144,6 +190,8 @@ The window you see falling is a snapshot cut into a 33 × 25 grid. Each point is
 
 macOS tells only its own programs what other apps are playing. Perl happens to be one of those programs, so a small library runs inside `/usr/bin/perl`, asks the question there and passes on the answer.
 
+The pulse comes from two dates every terminal device carries, the last write and the last read. The lid is a sensor in the hinge that answers with whole degrees; the app asks it a few times a second, and at every frame while the lid moves.
+
 The app is written in [Blood](https://github.com/anomalyco/blood), a young systems language, with Objective-C for the macOS APIs. In the interface everything red is a liquid, and it moves only while something is going on.
 
 | File | Holds |
@@ -151,9 +199,10 @@ The app is written in [Blood](https://github.com/anomalyco/blood), a young syste
 | [`main.blood`](main.blood), [`model.blood`](model.blood) | State, phases and the event loop |
 | [`items.blood`](items.blood) | Return times and countdowns |
 | [`warp.blood`](warp.blood) | The fall, as a grid of points |
+| [`pulse.blood`](pulse.blood), [`tilt.blood`](tilt.blood), [`vampires.blood`](vampires.blood) | The tricks |
 | [`view.blood`](view.blood), [`pages.blood`](pages.blood) | Everything drawn in the notch |
 | [`theme.blood`](theme.blood), [`liquid.blood`](liquid.blood) | Colours and controls; pools, drips, veins and drops |
-| [`native/`](native) | Windows, music, sound, calendar, shelf and camera |
+| [`native/`](native) | Windows, music, sound, calendar, shelf, camera, terminals, lid and power |
 
 ### Build from source
 
@@ -162,15 +211,16 @@ You need Blood 0.0.25 and the Xcode Command Line Tools.
 ```sh
 git clone https://github.com/kpostaagasi/bloodynotch && cd bloodynotch
 blood pkg fetch
-blood test             # 47 tests; your windows are not touched
+blood test             # 84 tests; your windows are not touched
 ./tools/install.sh     # builds, signs and copies to ~/Applications
 ```
 
 ## Roadmap
 
-- [x] Windows that return at a time, or when an app opens
+- [x] Windows that return at a time, when an app opens, when the work is done or when a reminder is ticked off
 - [x] Music from any app, calendar and reminders, file shelf, volume and brightness
-- [ ] Bring a terminal back when its command finishes
+- [x] A pulse for agents, tilt to pour, vampires
+- [ ] Go to the exact terminal tab an agent lives in
 - [ ] Bring windows back on a chosen Wi-Fi network
 - [ ] The player on the lock screen
 

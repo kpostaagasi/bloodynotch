@@ -42,7 +42,7 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 <table>
 <tr>
 <td width="50%"><img src="docs/demo.webp" alt="A document turns to blood and drains into the notch, which asks when it should come back. Later the open notch shows it floating in a pool. One click and the document climbs out again."></td>
-<td width="50%"><img src="docs/done.webp" alt="A terminal with a working agent drains into the notch. When the agent is done, the terminal climbs out by itself."></td>
+<td width="50%"><img src="docs/done.webp" alt="A terminal with a working agent drains into the notch. When the agent is done, a drop with a check appears and the terminal climbs out by itself."></td>
 </tr>
 <tr>
 <td valign="top"><b>Swallow.</b> Press <kbd>⌃</kbd><kbd>⌥</kbd><kbd>K</kbd> and the window in front drains into the notch. Say when you want it back, or fish it out of the pool any time.</td>

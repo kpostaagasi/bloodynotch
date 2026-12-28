@@ -630,6 +630,11 @@ priv fn tilted(mut s: State, angle: f32, moving: bool) needs { Mac, std.sys.Fs }
     let turn = if moving { s.lid.move_to(angle, ms) } else { s.lid.settle(ms) }
     // In the first-run card and in the settings the trick is only rehearsed.
     if !s.settings.tilt || s.phase is .Onboarding | .Settings { return }
+    // Pictures taken on the way down let the windows fall the moment the lid stops.
+    if moving && s.phase is .Idle | .Open && s.lid.dipping(ms) && ms - s.primed > 1_500 {
+        s.primed = ms
+        let _ = Mac.send("prime", "")
+    }
     if turn is .Pour {
         begin(mut s, true, 0, true)
         // Nothing went in, so nothing has to come back.

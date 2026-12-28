@@ -228,6 +228,8 @@ pub struct State {
     /// How hot the Mac calls itself: 0 fine, 1 fair, 2 serious, 3 critical.
     pub heat: u64 = 0
     pub lid: Lid = Lid {}
+    /// When the windows were last photographed ahead of a dip, in Unix milliseconds.
+    pub primed: i64 = 0
     /// Open reminders for the picker, and whether we may read them: 0 never asked, 1 yes, 2 refused,
     /// 9 still reading.
     pub tasks: Vec<Plan> = []

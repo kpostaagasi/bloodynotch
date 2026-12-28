@@ -551,6 +551,7 @@ uint64_t nt_all_windows(uint8_t *out, size_t cap) {
         if (!AXIsProcessTrusted()) return copy_out(@"[]", out, cap);
         NSMutableArray *result = [NSMutableArray array];
         NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+        NSMutableDictionary<NSNumber *, NSArray *> *of_app = [NSMutableDictionary dictionary];
         for (NSDictionary *info in list) {
             if (result.count >= 24) break;
             if ([info[(id)kCGWindowLayer] intValue] != 0) continue;
@@ -562,14 +563,17 @@ uint64_t nt_all_windows(uint8_t *out, size_t cap) {
             if ([info[(id)kCGWindowAlpha] doubleValue] < 0.05) continue;
             NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
             if (!app || app.activationPolicy != NSApplicationActivationPolicyRegular) continue;
-            AXUIElementRef ax = AXUIElementCreateApplication(pid);
-            AXUIElementSetMessagingTimeout(ax, 0.25f);
+            if (!of_app[@(pid)]) {
+                AXUIElementRef ax = AXUIElementCreateApplication(pid);
+                AXUIElementSetMessagingTimeout(ax, 0.25f);
+                of_app[@(pid)] = ax_get(ax, kAXWindowsAttribute) ?: @[];
+                CFRelease(ax);
+            }
             id found = nil;
-            for (id aw in ax_get(ax, kAXWindowsAttribute)) {
+            for (id aw in of_app[@(pid)]) {
                 CGWindowID other = 0;
                 if (_AXUIElementGetWindow((__bridge AXUIElementRef)aw, &other) == kAXErrorSuccess && other == wid) { found = aw; break; }
             }
-            CFRelease(ax);
             if (!found) continue;
             AXUIElementRef w = (__bridge AXUIElementRef)found;
             if (ax_true(w, CFSTR("AXFullScreen")) || ax_true(w, kAXMinimizedAttribute)) continue;
@@ -840,31 +844,107 @@ static CGImageRef stand_in(NSString *path, CGSize size) CF_RETURNS_RETAINED {
     return img;
 }
 
+/// What `nt_snapshot` was asked for and hasn't delivered yet: enough to draw the plain card.
+@interface NTAsk : NSObject
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, assign) CGSize size;
+@end
+@implementation NTAsk
+@end
+
+/// Pictures taken before anybody asked, because the lid is on its way down. They are good for a moment.
+static NSMutableDictionary<NSNumber *, id> *g_early;
+static CFTimeInterval g_early_at;
+static const CFTimeInterval FRESH = 2;
+static NSMutableDictionary<NSNumber *, NTAsk *> *g_asked;
+static NSMutableSet<NSNumber *> *g_due;   // being photographed right now
+
+static BOOL early_is_fresh(void) { return CFAbsoluteTimeGetCurrent() - g_early_at < FRESH; }
+
+/// A picture has come in, or NULL for a window that can't be photographed.
+static void picture_in(NSNumber *wid, CGImageRef img) {
+    [g_due removeObject:wid];
+    NTAsk *ask = g_asked[wid];
+    if (!ask) { if (img && early_is_fresh()) g_early[wid] = (__bridge id)img; return; }
+    [g_asked removeObjectForKey:wid];
+    g_shots[wid] = img ? (__bridge id)img : CFBridgingRelease(stand_in(ask.path, ask.size));
+    push_event([NSString stringWithFormat:@"shot:%@", wid]);
+}
+
+/// Photographs `wids`, or every window on the screen when there are none. One look at the screen is
+/// enough for all of them.
+static void photograph(NSArray<NSNumber *> *wids) {
+    for (NSNumber *wid in wids) [g_due addObject:wid];
+    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content, NSError *error) {
+        NSMutableDictionary<NSNumber *, SCWindow *> *found = [NSMutableDictionary dictionary];
+        for (SCWindow *w in error ? @[] : content.windows) {
+            BOOL normal = w.windowLayer == 0 && w.frame.size.width >= 220 && w.frame.size.height >= 140;
+            if (wids ? [wids containsObject:@(w.windowID)] : normal && found.count < 12) found[@(w.windowID)] = w;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for (NSNumber *wid in wids) if (!found[wid]) picture_in(wid, NULL);
+            for (NSNumber *wid in found) [g_due addObject:wid];
+        });
+        for (NSNumber *wid in found) {
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:found[wid]];
+            SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
+            cfg.width = (size_t)(filter.contentRect.size.width * filter.pointPixelScale);
+            cfg.height = (size_t)(filter.contentRect.size.height * filter.pointPixelScale);
+            cfg.showsCursor = NO;
+            cfg.ignoreShadowsSingleWindow = YES;
+            [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef img, NSError *e) {
+                id kept = e ? nil : (__bridge id)img;
+                dispatch_async(dispatch_get_main_queue(), ^{ picture_in(wid, (__bridge CGImageRef)kept); });
+            }];
+        }
+    }];
+}
+
+static void warm_player(void);
+
+static void make_albums(void) {
+    if (g_shots) return;
+    g_shots = [NSMutableDictionary dictionary];
+    g_early = [NSMutableDictionary dictionary];
+    g_asked = [NSMutableDictionary dictionary];
+    g_due = [NSMutableSet set];
+}
+
+/// The windows may fall in a moment: gets their pictures and the animation ready.
+static void prime(void) {
+    if (!CGPreflightScreenCaptureAccess()) return;
+    make_albums();
+    warm_player();
+    g_early_at = CFAbsoluteTimeGetCurrent();
+    [g_early removeAllObjects];
+    photograph(nil);
+    // Nothing fell, so nothing is kept.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((FRESH + 0.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (!early_is_fresh()) [g_early removeAllObjects]; });
+}
+
 /// Photographs the window, then sends `shot:<wid>`. A picture that is still kept is used again.
 void nt_snapshot(uint64_t wid, const uint8_t *path, size_t path_len, float w, float h) {
-    if (!g_shots) g_shots = [NSMutableDictionary dictionary];
-    if (g_shots[@(wid)]) { push_event([NSString stringWithFormat:@"shot:%llu", wid]); return; }
-    NSString *app_path = text_in(path, path_len);
-    void (^done)(CGImageRef) = ^(CGImageRef img) {
-        id shot = img ? (__bridge id)img : CFBridgingRelease(stand_in(app_path, CGSizeMake(w, h)));
-        dispatch_async(dispatch_get_main_queue(), ^{
-            g_shots[@(wid)] = shot;
-            push_event([NSString stringWithFormat:@"shot:%llu", wid]);
-        });
-    };
-    if (!CGPreflightScreenCaptureAccess()) { done(NULL); return; }
-    [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *content, NSError *error) {
-        SCWindow *target = nil;
-        if (!error) for (SCWindow *x in content.windows) if (x.windowID == wid) target = x;
-        if (!target) { done(NULL); return; }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
-        SCStreamConfiguration *cfg = [[SCStreamConfiguration alloc] init];
-        cfg.width = (size_t)(filter.contentRect.size.width * filter.pointPixelScale);
-        cfg.height = (size_t)(filter.contentRect.size.height * filter.pointPixelScale);
-        cfg.showsCursor = NO;
-        cfg.ignoreShadowsSingleWindow = YES;
-        [SCScreenshotManager captureImageWithFilter:filter configuration:cfg completionHandler:^(CGImageRef img, NSError *e) { done(e ? NULL : img); }];
-    }];
+    NSNumber *key = @(wid);
+    make_albums();
+    warm_player();
+    if (!g_shots[key] && g_early[key] && early_is_fresh()) g_shots[key] = g_early[key];
+    [g_early removeObjectForKey:key];
+    if (g_shots[key]) { push_event([NSString stringWithFormat:@"shot:%llu", wid]); return; }
+    NTAsk *ask = [[NTAsk alloc] init];
+    ask.path = text_in(path, path_len);
+    ask.size = CGSizeMake(w, h);
+    g_asked[key] = ask;
+    if (!CGPreflightScreenCaptureAccess()) { picture_in(key, NULL); return; }
+    if ([g_due containsObject:key] && early_is_fresh()) return;
+    // Blood asks for one window after the other; they are photographed together.
+    static NSMutableArray<NSNumber *> *waiting;
+    if (waiting) { [waiting addObject:key]; return; }
+    waiting = [NSMutableArray arrayWithObject:key];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSArray<NSNumber *> *all = waiting;
+        waiting = nil;
+        photograph(all);
+    });
 }
 
 void nt_forget_snapshot(uint64_t wid) { [g_shots removeObjectForKey:@(wid)]; }
@@ -920,8 +1000,13 @@ static NSString *const kShader =
 
 @implementation NTPlayer
 
-- (BOOL)prepare {
-    if (self.pipeline) return YES;
+/// Makes what the graphics chip needs. Takes a while the first time, so it may be called ahead, from
+/// any thread.
+- (BOOL)compile {
+    @synchronized(self) { return self.pipeline || [self compileNow]; }
+}
+
+- (BOOL)compileNow {
     self.device = MTLCreateSystemDefaultDevice();
     self.queue = [self.device newCommandQueue];
     NSError *err = nil;
@@ -937,8 +1022,13 @@ static NSString *const kShader =
     d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     d.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     self.pipeline = [self.device newRenderPipelineStateWithDescriptor:d error:&err];
-    if (!self.pipeline) { NSLog(@"bloodynotch: pipeline: %@", err); return NO; }
+    if (!self.pipeline) NSLog(@"bloodynotch: pipeline: %@", err);
+    return self.pipeline != nil;
+}
 
+- (BOOL)prepare {
+    if (![self compile]) return NO;
+    if (self.panel) return YES;
     NSPanel *p = [[NSPanel alloc] initWithContentRect:notch_screen().frame styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                               backing:NSBackingStoreBuffered defer:NO];
     p.identifier = @"nt.overlay";
@@ -1060,6 +1150,12 @@ static NSString *const kShader =
 @end
 
 static NTPlayer *g_player;
+
+static void warm_player(void) {
+    if (!g_player) g_player = [[NTPlayer alloc] init];
+    NTPlayer *p = g_player;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [p compile]; });
+}
 
 /// Adds a window to the animation: `frames` meshes of `cols` x `rows` vertices over `seconds`, begun
 /// `wait` seconds after the rest. All windows added in one go play together, the first one in front.
@@ -1287,6 +1383,7 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"tasks"]) day_tasks();
         else if ([c isEqual:@"ransom"]) day_ransom(list_from(a));
         else if ([c isEqual:@"go"]) [g_player go];
+        else if ([c isEqual:@"prime"]) prime();
         else if ([c isEqual:@"away"]) away_together(list_from(a));
         else if ([c isEqual:@"back"]) back_together(list_from(a));
         else if ([c isEqual:@"front"]) bring_forward((pid_t)number);

@@ -617,6 +617,7 @@ test "tilting pours everything, lifting brings it back" {
         s.ms += 5_000
         event(mut s, "lid:100")
         assert s.lid.lean() > 0.4 && shape_size(s).h > s.geo.notch_h
+        assert s.primed == s.ms
         s.ms += 200
         event(mut s, "lid:90")
         s.ms += 240

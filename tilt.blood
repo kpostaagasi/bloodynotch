@@ -65,6 +65,9 @@ pub fn Lid.settle(mut l: Lid, ms: i64) -> Tilt {
     .None
 }
 
+/// Whether this looks like the beginning of a dip, early enough to get the pictures ready.
+pub fn Lid.dipping(l: Lid, ms: i64) -> bool { l.lean() > 0.3 && l.left != 0 && ms - l.left <= QUICK }
+
 /// How close the lid is to pouring, 0 to 1. The notch opens its mouth by this much.
 pub fn Lid.lean(l: Lid) -> f32 {
     if l.angle < FLOOR || l.poured { return 0.0 }

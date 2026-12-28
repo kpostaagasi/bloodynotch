@@ -317,6 +317,13 @@ priv fn play(s: State, backwards: bool) -> bool needs { Mac } {
     Mac.play(w.wid, mesh, COLS, ROWS, FRAMES, secs, if backwards { 1 } else { 0 }) == 1
 }
 
+/// Opens the returning windows out of sight while the picture is still climbing out.
+priv fn lift(s: State) needs { Mac } {
+    for it in s.items {
+        if it.win.wid == s.cur.win.wid || (s.cur.batch != 0 && it.batch == s.cur.batch) { Mac.lift(it.win.wid) }
+    }
+}
+
 /// The window has left the hole: put the real one in place of the picture.
 priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     let w = s.cur.win.clone()
@@ -421,7 +428,10 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
             if !play(s, true) { deliver(mut s) }
         }
     }
-    else if e == "cover" { if s.phase is .Swallowing { put_away(mut s) } }
+    else if e == "cover" {
+        if s.phase is .Swallowing { put_away(mut s) }
+        else if s.phase is .Spitting { lift(s) }
+    }
     else if e == "played" { played(mut s) }
     else if e == "screen" {
         let p = s.phase

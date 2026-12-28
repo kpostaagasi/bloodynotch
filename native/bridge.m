@@ -476,8 +476,34 @@ uint64_t nt_put_away(uint64_t wid) {
     return 0;
 }
 
+static dispatch_queue_t lift_queue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("bloodynotch.lift", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+/// Opens a minimized window in the screen corner while the return animation plays, so the Dock's
+/// own animation is over before `nt_bring_back` moves the window into place. Runs off the main
+/// thread, because an app may hold the call until its window has opened.
+void nt_lift(uint64_t wid) {
+    id held = g_windows[@(wid)];
+    if (!held || [g_app_hidden containsObject:@(wid)]) return;
+    NSRect s = NSScreen.screens.firstObject.frame;
+    CGPoint corner = { s.size.width - 2, s.size.height - 2 };
+    dispatch_async(lift_queue(), ^{
+        AXUIElementRef w = (__bridge AXUIElementRef)held;
+        if (!ax_true(w, kAXMinimizedAttribute)) return;
+        AXValueRef v = AXValueCreate(kAXValueTypeCGPoint, &corner);
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute, v);
+        CFRelease(v);
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanFalse);
+    });
+}
+
 /// Brings the window back to its old place, in front. Returns 0 when it no longer exists.
 uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height) {
+    dispatch_sync(lift_queue(), ^{});   // a lift still under way finishes first
     AXUIElementRef w = window_ref(wid);
     if (!w || nt_window_state(wid) == 0) return 0;
     pid_t pid = 0;

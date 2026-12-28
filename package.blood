@@ -1,7 +1,7 @@
 /// BloodyNotch: the notch swallows a window and gives it back at the right moment.
 Package {
     name: "bloodynotch"
-    version: "0.3.1"
+    version: "0.3.2"
     entry: "bloodynotch.main"
     caps: [.Clock, .Env, .Fs, .Stdio]
     deps: [

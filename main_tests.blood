@@ -41,6 +41,7 @@ priv layer CalmMac: Mac {
     fn forget_snapshot(_wid: u64) {}
     fn play(_wid: u64, _mesh: [f32], _cols: u64, _rows: u64, _frames: u64, _seconds: f32, _backwards: u64) -> u64 { 1 }
     fn uncover() {}
+    fn lift(_wid: u64) {}
     fn media(_cmd: u64) {}
     fn chime() {}
     fn login_at_start(_on: u64) -> u64 { 1 }
@@ -104,6 +105,18 @@ test "escape gives the window straight back" {
         event(mut s, "played")
         assert s.phase is .Idle && s.items.is_empty()
         assert load("/items.json").is_empty()
+    }
+}
+
+test "a returning window stays on the list until it is back in place" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        event(mut s, "esc")
+        event(mut s, "cover")
+        assert s.phase is .Spitting && s.items.len() == 1
+        assert load("/items.json").len() == 1
+        event(mut s, "played")
+        assert s.phase is .Idle && load("/items.json").is_empty()
     }
 }
 

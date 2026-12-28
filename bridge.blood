@@ -26,6 +26,8 @@ pub service Mac {
     fn forget_snapshot(wid: u64)
     fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64
     fn uncover()
+    /// Opens a minimized window out of sight, ahead of `bring_back`.
+    fn lift(wid: u64)
     fn media(cmd: u64)
     fn chime()
     fn login_at_start(on: u64) -> u64
@@ -57,6 +59,7 @@ pub extern service Bridge {
     fn forget_snapshot(wid: u64) = "nt_forget_snapshot"
     fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 = "nt_play"
     fn uncover() = "nt_uncover"
+    fn lift(wid: u64) = "nt_lift"
     fn media(cmd: u64) = "nt_media"
     fn chime() = "nt_chime"
     fn login_at_start(on: u64) -> u64 = "nt_login_at_start"
@@ -87,6 +90,7 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn forget_snapshot(wid: u64) { Bridge.forget_snapshot(wid) }
     fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 { Bridge.play(wid, mesh, cols, rows, frames, seconds, backwards) }
     fn uncover() { Bridge.uncover() }
+    fn lift(wid: u64) { Bridge.lift(wid) }
     fn media(cmd: u64) { Bridge.media(cmd) }
     fn chime() { Bridge.chime() }
     fn login_at_start(on: u64) -> u64 { Bridge.login_at_start(on) }

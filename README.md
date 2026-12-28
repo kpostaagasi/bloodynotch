@@ -101,6 +101,7 @@ It's made for one. On a screen without a notch it draws a slim pill at the top c
 - Swallow full-screen windows, or windows on another Space
 - Run on Intel Macs
 - See music playing in a browser tab
+- Fully hide the Dock's own minimize animation. If the app has other windows open, you may see a brief streak in the bottom-right corner
 </details>
 
 <details>
@@ -130,7 +131,7 @@ You need Blood 0.0.25 and the Xcode Command Line Tools.
 ```sh
 git clone https://github.com/kpostaagasi/bloodynotch && cd bloodynotch
 blood pkg fetch
-blood test             # 28 tests; your windows are not touched
+blood test             # 29 tests; your windows are not touched
 ./tools/install.sh     # builds, signs and copies to ~/Applications
 ```
 

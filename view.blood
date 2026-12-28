@@ -17,7 +17,7 @@ const PAD_X: f32 = 16.0
 /// The settings card keeps the open panel's footprint so the pointer stays inside it.
 const SETTINGS_H: f32 = 308.0
 const ONBOARD_H: f32 = 204.0
-const APP_VERSION: str = "0.3.1"
+const APP_VERSION: str = "0.3.2"
 const PI: f32 = 3.1415927
 const TAU: f32 = 6.2831855
 
@@ -664,7 +664,8 @@ priv fn switch_ctl(key: str, on: bool, mut v: ui.View<Msg>) {
     v.canvas_static("sw_${key}", ui.Size { w: 40.0, h: 24.0 }) { mut c =>
         let track_ink = ui.Color.mix_srgb(surf(0.16), ember(0.82), knob)
         c.line(ui.canvas.Pt.new(12.0, 12.0), ui.canvas.Pt.new(28.0, 12.0), ui.canvas.StrokeStyle { width: 24.0, ink: track_ink, caps: ui.CAP_ROUND })
-        c.arc(ui.canvas.Pt.new(12.0 + 16.0 * knob, 12.0), 8.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 16.0, ink: ink(0.96) })
+        // A stroke of twice the radius fills the disc: radius 10 here, 2 pt inside the track.
+        c.arc(ui.canvas.Pt.new(12.0 + 16.0 * knob, 12.0), 5.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 10.0, ink: ink(0.96) })
     }
 }
 

@@ -478,7 +478,7 @@ priv fn news(mut s: State, e: str) {
         let p: Power = std.json.decode(e[6..]) ?? Power {}
         let was = s.power
         let seen = s.power_seen
-        s.power = p.clone()
+        s.power = p
         s.power_seen = true
         if !seen || !s.settings.battery { return }
         if p.plugged && !was.plugged { flash(mut s, "drop", "${p.pct}%") }
@@ -717,7 +717,7 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
 }
 
 /// Once a second while anything is waiting.
-priv fn tick(mut s: State) needs { Mac, std.sys.Clock, std.sys.Fs } {
+priv fn tick(mut s: State) needs { Mac, std.sys.Clock } {
     read_now(mut s)
     if s.phase is .Onboarding { s.perms = Mac.permissions() }
     let rang = false
@@ -767,8 +767,9 @@ priv fn take_pictures(mut s: State, mut r: ui.app.Runner<u8, Msg>) needs { Mac, 
             s.art_have = n
         }
     }
-    while !s.thumbs_due.is_empty() {
-        let id = s.thumbs_due.remove(0) ?? 0
+    let due = s.thumbs_due.clone()
+    s.thumbs_due.clear()
+    for id in due {
         if picture(id, THUMB_PX) is .Some(px) {
             let size = std.buf.len(px)
             let img = ui.ImageId.none()

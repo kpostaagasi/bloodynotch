@@ -17,7 +17,9 @@
 #import <IOKit/ps/IOPSKeys.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <ServiceManagement/ServiceManagement.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
 #include <unistd.h>
 
 // Private but long-stable: maps an Accessibility window to its window-server id.
@@ -202,6 +204,55 @@ static void check_swipe(NSEvent *e) {
     push_event(side ? (x < 0 ? @"swipe:left" : @"swipe:right") : (y > 0 ? @"swipe:down" : @"swipe:up"));
 }
 
+/// Blood's kit takes events straight from the queue, so AppKit's own monitors never hear of those
+/// over the open panel. This has a look at each one on its way through.
+@interface NTApplication : NSApplication
+@end
+
+@implementation NTApplication
+
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)date inMode:(NSRunLoopMode)mode dequeue:(BOOL)take {
+    NSEvent *e = [super nextEventMatchingMask:mask untilDate:date inMode:mode dequeue:take];
+    if (take && e.type == NSEventTypeScrollWheel) check_swipe(e);
+    return e;
+}
+
+@end
+
+/// Tells the panel where the pointer is, in the panel's own coordinates.
+static void send_pointer(NSPoint at) {
+    NSPanel *p = notch_panel();
+    if (!p) return;
+    [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:p.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0] atStart:NO];
+}
+
+/// macOS reports the pointer only to a window that saw it come in, and the closed panel lets
+/// everything through. So while the panel is open, its position is passed on from here.
+static void follow_pointer(BOOL on) {
+    static dispatch_source_t timer;
+    static NSPoint last;
+    if (on == (timer != nil)) return;
+    if (!on) {
+        dispatch_source_cancel(timer);
+        timer = nil;
+        send_pointer(NSMakePoint(-16, -16));   // nothing stays lit
+        return;
+    }
+    last = NSMakePoint(NAN, NAN);
+    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+        NSPoint m = NSEvent.mouseLocation;
+        if (NSEqualPoints(m, last)) return;
+        last = m;
+        check_pointer();
+        // A press belongs to the control it began on until it is let go.
+        if (NSEvent.pressedMouseButtons == 0) send_pointer([notch_panel() convertPointFromScreen:m]);
+    });
+    dispatch_resume(timer);
+}
+
 /// Sets the area (y down) whose crossing sends `enter` and `leave`.
 void nt_hot_area(float x, float y, float w, float h) {
     // One extra point on top: the pointer rests exactly on the screen edge.
@@ -214,8 +265,36 @@ void nt_hot_area(float x, float y, float w, float h) {
 static void check_power(void);
 static void power_changed(void *ctx) { (void)ctx; check_power(); }
 
-static id<NSObject> g_monitors[2];
 static NSScreen *g_screen_seen;
+
+/// Whether the notch's screen is showing an app on its own full-screen Space. macOS has no public
+/// answer for an app in the background; should this one ever go away, the notch just never turns quiet.
+static BOOL full_screen(void) {
+    static int (*connection)(void);
+    static CFArrayRef (*spaces)(int);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        connection = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+        spaces = dlsym(RTLD_DEFAULT, "CGSCopyManagedDisplaySpaces");
+    });
+    if (!connection || !spaces) return NO;
+    CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID([notch_screen().deviceDescription[@"NSScreenNumber"] unsignedIntValue]);
+    NSString *mine = uuid ? CFBridgingRelease(CFUUIDCreateString(NULL, uuid)) : @"";
+    if (uuid) CFRelease(uuid);
+    for (NSDictionary *d in CFBridgingRelease(spaces(connection()))) {
+        // A single entry called "Main" stands for every display when they share their Spaces.
+        if ([d[@"Display Identifier"] isEqual:mine] || [d[@"Display Identifier"] isEqual:@"Main"]) return [d[@"Current Space"][@"type"] intValue] == 4;
+    }
+    return NO;
+}
+
+static void check_space(void) {
+    static BOOL was;
+    BOOL full = full_screen();
+    if (full == was) return;
+    was = full;
+    push_event(full ? @"full:1" : @"full:0");
+}
 
 /// Announces a change of screen under the pointer, so the app can move the panel over.
 static void check_screen(void) {
@@ -223,25 +302,9 @@ static void check_screen(void) {
     if (s != g_screen_seen) {
         g_screen_seen = s;
         push_event(@"screen");
+        check_space();
     }
 }
-
-/// Tells Blood whether the app in front fills the whole screen, on its own Space.
-@interface NTFullScreen : NSObject
-@end
-
-@implementation NTFullScreen
-
-- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    (void)path; (void)object; (void)change; (void)context;
-    static BOOL was;
-    BOOL full = (NSApp.currentSystemPresentationOptions & NSApplicationPresentationFullScreen) != 0;
-    if (full == was) return;
-    was = full;
-    push_event(full ? @"full:1" : @"full:0");
-}
-
-@end
 
 /// Swallow shortcut presets: 0 control-option K, 1 control-option H, 2 control-option Space,
 /// 3 option-command K. Shift with the combination swallows everything. Returns 1 on success;
@@ -294,8 +357,9 @@ int32_t nt_start(void) {
         check_pointer();
         check_screen();
     };
-    g_monitors[0] = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:seen];
-    g_monitors[1] = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e) { seen(e); return e; }];
+    static id monitor;
+    monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:seen];
+    if (object_getClass(NSApp) == NSApplication.class) object_setClass(NSApp, NTApplication.class);
 
     NSNotificationCenter *nc = NSWorkspace.sharedWorkspace.notificationCenter;
     void (^app_event)(NSNotification *) = ^(NSNotification *n) {
@@ -307,9 +371,8 @@ int32_t nt_start(void) {
     [nc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; push_event(@"wake"); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *n) { (void)n; push_event(@"screen"); }];
-    static NTFullScreen *full;
-    full = [[NTFullScreen alloc] init];
-    [NSApp addObserver:full forKeyPath:@"currentSystemPresentationOptions" options:NSKeyValueObservingOptionInitial context:NULL];
+    [nc addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; check_space(); }];
+    check_space();
     // Battery: the system tells us whenever the power source changes.
     CFRunLoopSourceRef power = IOPSNotificationCreateRunLoopSource(power_changed, NULL);
     if (power) { CFRunLoopAddSource(CFRunLoopGetMain(), power, kCFRunLoopCommonModes); CFRelease(power); }
@@ -340,6 +403,7 @@ void nt_place_panel(void) {
 void nt_panel_clicks(uint64_t on) {
     g_open = on != 0;
     notch_panel().ignoresMouseEvents = on == 0;
+    follow_pointer(g_open);
 }
 
 // ---------------------------------------------------------------- permissions

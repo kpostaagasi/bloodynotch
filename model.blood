@@ -48,7 +48,7 @@ pub struct Track {
 }
 
 /// The battery, as the Mac last reported it.
-@derive(std.Json)
+@derive(Copy, std.Json)
 pub struct Power {
     pub present: bool = false
     pub pct: i64 = 0
@@ -110,6 +110,7 @@ pub struct Filed {
     pub name: str = ""
 }
 
+@derive(Copy)
 pub struct Thumb { pub id: u64, pub img: ui.ImageId }
 
 /// An app whose windows are never touched.

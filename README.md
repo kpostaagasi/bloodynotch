@@ -12,7 +12,7 @@
 [![Written in Blood](https://img.shields.io/badge/written_in-Blood-7a0e22?style=flat-square)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/github/license/kpostaagasi/bloodynotch?style=flat-square&color=555)](LICENSE)
 
-<img src="docs/demo.gif" width="860" alt="A song starts in the notch. A document window turns to blood and drains into it, a panel asks when it should come back, and later the window climbs out again.">
+<img src="docs/demo.gif" width="860" alt="A song shows up in the notch. A document window turns to blood and drains into it, and a panel asks when it should come back. The open notch shows the player and the day, then a pool where the window floats. One click and the window climbs out again.">
 
 [**Download for Mac**](https://github.com/kpostaagasi/bloodynotch/releases/latest/download/BloodyNotch.zip) · [Homebrew](#install) · [What it does](#what-it-does) · [How it works](#how-it-works) · [Roadmap](#roadmap)
 
@@ -47,22 +47,28 @@ Or [download the zip](https://github.com/kpostaagasi/bloodynotch/releases/latest
 </tr>
 <tr>
 <td width="50%"><img src="docs/picker.png" alt="Panel asking when Safari should come back, with six numbered answers"></td>
-<td width="50%"><img src="docs/closed.png" alt="Six closed notches showing music, volume, focus time, the next window, a meeting and the charge"></td>
+<td width="50%"><img src="docs/settings.png" alt="Settings with a switch for every feature"></td>
 </tr>
 <tr>
 <td valign="top"><b>Later.</b> Press 1 to 6: in 20 minutes, this evening, on Monday, or when a certain app opens.</td>
+<td valign="top"><b>Yours.</b> Every part has a switch. Keep the ones you use, pick a shortcut, and list the apps the notch should never touch.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/shelf.gif" alt="Two files are dragged into the notch, which fills with blood as they come near. One is dragged out again onto the desktop."></td>
+<td width="50%"><img src="docs/closed.png" alt="Six closed notches showing music, volume, focus time, the next window, a meeting and the charge"></td>
+</tr>
+<tr>
+<td valign="top"><b>Shelf.</b> Drag files onto the notch and they wait there, even after a restart. Drag them out again, or send the lot with AirDrop.</td>
 <td valign="top"><b>Closed.</b> The notch shows one thing at a time, whichever matters most right now, and nothing when there is nothing to say.</td>
 </tr>
 </table>
 
-- **Shelf.** Drag files onto the notch and they wait there, even after a restart. Drag them out again, or send the lot with AirDrop.
 - **Volume and brightness.** The keys show their level in the notch, and the system's own panel stays away.
 - **Focus for 25 or 50 minutes.** Every window goes in, the notch counts down, and a chime brings them all back.
 - **No interruptions mid-sentence.** A window that's due waits until you've stopped typing and clicking for two seconds.
 - **Audio devices.** See when your headphones take over, and switch the output beside the player.
 - **Small things.** A mirror for a last look before a call, a switch that keeps the Mac awake, reminders you can tick off, the charge when you plug in.
 - **Quiet in full screen.** Films and slides keep the notch to themselves; only levels, focus time and the next meeting still show.
-- **Your rules.** Turn off any part you don't need, choose from four shortcuts, and list the apps it should never touch.
 
 | Input | Action |
 |---|---|

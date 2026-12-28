@@ -115,6 +115,22 @@ void shelf_run(BOOL on) {
 
 // ---------------------------------------------------------------- dragging out
 
+static NSString *thumb_file(uint64_t number) { return [support_dir(@"Previews") stringByAppendingPathComponent:[NSString stringWithFormat:@"%llu.rgba", number]]; }
+
+/// What travels with the pointer: the file's preview, or its icon when there is none.
+static NSImage *likeness(uint64_t number, NSString *path) {
+    NSData *px = [NSData dataWithContentsOfFile:thumb_file(number)];
+    if (px.length != THUMB_SIDE * THUMB_SIDE * 4) return [NSWorkspace.sharedWorkspace iconForFile:path];
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGDataProviderRef bytes = CGDataProviderCreateWithCFData((__bridge CFDataRef)px);
+    CGImageRef img = CGImageCreate(THUMB_SIDE, THUMB_SIDE, 8, 32, THUMB_SIDE * 4, cs, (CGBitmapInfo)kCGImageAlphaLast, bytes, NULL, true, kCGRenderingIntentDefault);
+    NSImage *out = [[NSImage alloc] initWithCGImage:img size:NSMakeSize(64, 64)];
+    CGImageRelease(img);
+    CGDataProviderRelease(bytes);
+    CGColorSpaceRelease(cs);
+    return out;
+}
+
 @interface NTSource : NSObject <NSDraggingSource>
 @end
 
@@ -148,7 +164,7 @@ void shelf_carry(uint64_t number, NSString *path) {
         press = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:[view.window convertPointFromScreen:NSEvent.mouseLocation] modifierFlags:0
                                   timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:view.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
     NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:path]];
-    [item setDraggingFrame:NSMakeRect(at.x - 32, at.y - 32, 64, 64) contents:[NSWorkspace.sharedWorkspace iconForFile:path]];
+    [item setDraggingFrame:NSMakeRect(at.x - 32, at.y - 32, 64, 64) contents:likeness(number, path)];
     g_carried = number;
     [view beginDraggingSessionWithItems:@[ item ] event:press source:source];
 }
@@ -163,8 +179,6 @@ void shelf_airdrop(NSArray<NSString *> *paths) {
 }
 
 // ---------------------------------------------------------------- previews
-
-static NSString *thumb_file(uint64_t number) { return [support_dir(@"Previews") stringByAppendingPathComponent:[NSString stringWithFormat:@"%llu.rgba", number]]; }
 
 /// Makes a preview once and keeps it: after a restart the file may be somewhere macOS guards, and
 /// showing the shelf must not raise a permission question.

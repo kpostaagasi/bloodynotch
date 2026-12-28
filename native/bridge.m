@@ -177,17 +177,20 @@ static void check_pointer(void) {
     });
 }
 
-/// The last event of a quick flick can get lost while the app sleeps, and a pointer at rest sends no
-/// more. So this has another look a moment after the last one that arrived.
+/// The last events of a quick flick can get lost on their way here, and a pointer at rest sends no
+/// more. So once it moves, this keeps looking until it finds the pointer twice in the same place.
 static void look_again(void) {
-    static BOOL due, moved;
-    if (due) { moved = YES; return; }
+    static BOOL due;
+    static NSPoint last;
+    if (due) return;
     due = YES;
-    moved = NO;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         due = NO;
         check_pointer();
-        if (moved) look_again();
+        NSPoint at = NSEvent.mouseLocation;
+        BOOL moving = !NSEqualPoints(at, last);
+        last = at;
+        if (moving) look_again();
     });
 }
 

@@ -31,6 +31,7 @@ static const unsigned QUIET_LOOKS = 12;
 static BOOL g_on;
 static NSSet<NSString *> *g_agents, *g_screens, *g_agent_apps, *g_shells, *g_watched;
 static NSMutableDictionary<NSString *, NTSpot *> *g_spots;
+static NSMutableDictionary<NSNumber *, NSMutableArray<NSString *> *> *g_tabs;   // app -> its terminals
 static NSArray<NSDictionary *> *g_sessions;       // from hc
 static NSMutableDictionary<NSNumber *, NSArray *> *g_names;   // process -> its start, its name
 static dispatch_source_t g_timer;
@@ -157,11 +158,29 @@ static NTSpot *spot(NSString *ident) {
     return s;
 }
 
-static void look_at(NTSpot *s) {
+/// When a terminal was last written to and last typed into, in Unix milliseconds.
+static BOOL times(NSString *tty, long long *wrote, long long *read) {
     struct stat st;
-    if (stat([@"/dev/" stringByAppendingString:s.ident].fileSystemRepresentation, &st) != 0) return;
-    s.wrote = st.st_mtimespec.tv_sec * 1000LL + st.st_mtimespec.tv_nsec / 1000000;
-    s.read = st.st_atimespec.tv_sec * 1000LL + st.st_atimespec.tv_nsec / 1000000;
+    if (stat([@"/dev/" stringByAppendingString:tty].fileSystemRepresentation, &st) != 0) return NO;
+    *wrote = st.st_mtimespec.tv_sec * 1000LL + st.st_mtimespec.tv_nsec / 1000000;
+    *read = st.st_atimespec.tv_sec * 1000LL + st.st_atimespec.tv_nsec / 1000000;
+    return YES;
+}
+
+static void look_at(NTSpot *s) {
+    long long wrote, read;
+    if (!times(s.ident, &wrote, &read)) return;
+    s.wrote = wrote;
+    s.read = read;
+}
+
+/// Whether no other terminal of the same app has been typed into since.
+static BOOL last_typed(NTSpot *s) {
+    for (NSString *tty in g_tabs[@(s.pid)]) {
+        long long wrote, read;
+        if (![tty isEqual:s.ident] && times(tty, &wrote, &read) && read > s.read) return NO;
+    }
+    return YES;
 }
 
 /// Every terminal with a program in front: its process, the name of that program and the terminal.
@@ -304,11 +323,16 @@ static void scan(void) {
     read_table();
     NSMutableSet *here = [NSMutableSet set];
     NSDictionary<NSString *, NSArray *> *ttys = terminals();
+    g_tabs = [NSMutableDictionary dictionary];
     for (NSString *tty in ttys) {
         BOOL agent = g_on && [g_agents containsObject:ttys[tty][1]];
-        if (!agent && ![g_watched containsObject:tty]) continue;
         BOOL inner = NO;
         NSRunningApplication *app = app_above([ttys[tty][0] intValue], &inner);
+        if (app) {
+            if (!g_tabs[@(app.processIdentifier)]) g_tabs[@(app.processIdentifier)] = [NSMutableArray array];
+            [g_tabs[@(app.processIdentifier)] addObject:tty];
+        }
+        if (!agent && ![g_watched containsObject:tty]) continue;
         if (inner && hc_path()) continue;
         fill(spot(tty), ttys[tty], app);
         [here addObject:tty];
@@ -325,7 +349,7 @@ static void scan(void) {
 
 static NSDictionary *describe(NTSpot *s) {
     return @{ @"id" : s.ident, @"name" : s.name ?: @"", @"cwd" : s.cwd ?: @"", @"path" : s.path ?: @"", @"pid" : @(s.pid), @"machine" : @"",
-              @"wrote" : @(s.wrote), @"read" : @(s.read), @"born" : @(s.born), @"says" : s.says ?: @"" };
+              @"wrote" : @(s.wrote), @"read" : @(s.read), @"born" : @(s.born), @"says" : s.says ?: @"", @"here" : s.group || last_typed(s) ? @YES : @NO };
 }
 
 static void look(void) {

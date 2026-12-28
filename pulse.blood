@@ -26,6 +26,9 @@ pub struct Vital {
     pub born: i64 = 0
     /// "working" or "still" when the bridge knows for certain, otherwise empty.
     pub says: str = ""
+    /// Of all terminals in its app this is the one last typed into, so the one you are looking at
+    /// when that app is in front.
+    pub here: bool = true
 }
 
 /// What the looks add up to.
@@ -43,6 +46,7 @@ pub struct Life {
     pub last: i64 = 0
     /// It stopped and nobody has looked yet.
     pub unseen: bool = false
+    pub here: bool = true
     pub wrote: i64 = 0
     pub read: i64 = 0
     /// Looks in a row that found something new.
@@ -126,6 +130,9 @@ pub fn Life.hear(mut l: Life, v: Vital, ms: i64) -> Turn {
     let typed = v.read > l.read
     l.wrote = v.wrote
     l.read = v.read
+    l.here = v.here
+    // Agents also hear when their tab gets the focus, so changing to it is enough.
+    if typed { l.unseen = false }
     if v.says == "still" {
         l.streak = 0
         return if l.working { l.stop() } else { .None }

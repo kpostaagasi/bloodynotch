@@ -583,6 +583,19 @@ test "an agent you are looking at says nothing, and going there counts as lookin
     }
 }
 
+test "an agent in another tab of the app in front still speaks up" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "front:77")
+        for k in 0..20i64 { s.ms = 1_000_000_000 + k * 1_000; event(mut s, "pulse:[{\"id\":\"ttys003\",\"name\":\"claude\",\"pid\":77,\"here\":false,\"wrote\":${s.ms}}]") }
+        for k in 20..26i64 { s.ms = 1_000_000_000 + k * 1_000; event(mut s, "pulse:[{\"id\":\"ttys003\",\"name\":\"claude\",\"pid\":77,\"here\":false,\"wrote\":1000019000}]") }
+        assert flatlined(s) == 1 && wing(s) is .Flat
+        // Changing to that tab is enough, because the agent hears about the focus.
+        event(mut s, "pulse:[{\"id\":\"ttys003\",\"name\":\"claude\",\"pid\":77,\"wrote\":1000019000,\"read\":1000026500}]")
+        assert flatlined(s) == 0
+    }
+}
+
 test "a window does not wait for work that never comes" {
     provide { CalmMac, std.sys.MemFs } {
         let s = swallowed()

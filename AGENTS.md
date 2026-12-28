@@ -8,6 +8,7 @@ A macOS notch app written in [Blood](https://github.com/anomalyco/blood), with O
 - `model.blood`: the app's state and what follows from it. `items.blood`: held windows and their return times.
 - `view.blood`, `pages.blood`: what is drawn. `theme.blood`: colours, type and shared controls. `liquid.blood`: everything red.
 - `warp.blood`: the mesh a falling window follows.
+- `pulse.blood`: which agents are at work, told from terminals that move, and their heart monitor. `tilt.blood`: when a dip of the lid pours. `vampires.blood`: who uses the battery, and the nosebleed.
 - `bridge.blood` declares the `Mac` service, `native/` implements it.
 
 ## Rules
@@ -20,4 +21,4 @@ A macOS notch app written in [Blood](https://github.com/anomalyco/blood), with O
 ## Looking at it
 
 - `BLOODYNOTCH_SHOTS=<folder> ./build/bloodynotch` draws every screen to a PNG without opening a window.
-- `BLOODYNOTCH_DEMO=1` starts the app with sample data.
+- `BLOODYNOTCH_DEMO=1` starts the app with sample data. Terminals, lid and heat are then not read; they follow distributed notifications named `com.kpostaagasi.bloodynotch.stage` whose object is an event, such as `lid:90`.

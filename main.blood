@@ -611,7 +611,7 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e.starts_with("front:") {
         s.front = std.num.parse_u64(e[6..]) ?? 0
         // Whoever waited there has your eyes now.
-        for i in 0..s.lives.len() { if s.lives[i].pid == s.front { s.lives[i].unseen = false } }
+        for i in 0..s.lives.len() { if s.lives[i].pid == s.front && s.lives[i].here { s.lives[i].unseen = false } }
     }
     else if e.starts_with("paid:") {
         let id = e[5..]
@@ -676,7 +676,7 @@ priv fn flatline(mut s: State, id: str, worked: bool) needs { Mac } {
     let .Some(i) = life_of(s, id) else { return }
     let l = s.lives[i]
     let ran = l.last - l.since
-    if !worked || !l.agent || ran < WORTH_TELLING || (l.pid != 0 && l.pid == s.front) { return }
+    if !worked || !l.agent || ran < WORTH_TELLING || (l.pid != 0 && l.pid == s.front && l.here) { return }
     let name = l.name.clone()
     let place = l.place.clone()
     s.lives[i].unseen = true

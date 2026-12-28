@@ -66,10 +66,24 @@ static NSString *bare(NSString *path) {
     return [@[ @"js", @"mjs", @"cjs", @"ts", @"py" ] containsObject:s.pathExtension] ? s.stringByDeletingPathExtension : s;
 }
 
+/// What a shell is running: the name of its script, "command" for `sh -c`, or its own name when it
+/// waits at the prompt.
+static NSString *name_of_shell(NSString *shell, NSArray<NSString *> *args) {
+    NSSet *with_value = [NSSet setWithArray:@[ @"--rcfile", @"--init-file", @"--init-command", @"-C", @"-o", @"+o", @"-O" ]];
+    for (NSUInteger i = 1; i < args.count; i++) {
+        NSString *a = args[i];
+        if ([with_value containsObject:a]) { i++; continue; }
+        if (![a hasPrefix:@"-"] && ![a hasPrefix:@"+"]) return a.length ? [@"script " stringByAppendingString:bare(a)] : shell;
+        if (![a hasPrefix:@"--"] && [a hasSuffix:@"c"]) return @"command";
+    }
+    return shell;
+}
+
 /// What a program goes by: the name it was started under, or its script when an interpreter runs it.
 static NSString *name_from(NSArray<NSString *> *args, const char *comm) {
     NSString *first = args.count ? bare(args[0]) : @(comm).lowercaseString;
     if (args.count < 2 || [g_agents containsObject:first]) return first;
+    if ([g_shells containsObject:first]) return name_of_shell(first, args);
     BOOL runs = NO;
     for (NSString *p in @[ @"node", @"bun", @"deno", @"python", @"ruby", @"uv", @"npx", @"npm" ]) if ([first hasPrefix:p]) runs = YES;
     if (!runs) return first;

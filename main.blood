@@ -276,6 +276,9 @@ priv fn play(s: State, backwards: bool) -> bool needs { Mac } {
 }
 
 priv fn put_away(mut s: State) needs { Mac, std.sys.Fs } {
+    let all: Vec<u64> = [s.cur.win.wid]
+    for it in s.pending { all.push(it.win.wid) }
+    let _ = Mac.send("away", std.json.encode(all))
     // Saved before anything else can go wrong, so the window is never forgotten.
     if Mac.put_away(s.cur.win.wid) == 1 { s.items.push(s.cur.clone()) }
     let rest = s.pending.clone()
@@ -451,8 +454,16 @@ pub fn wants_back(mut s: State, wid: u64) {
     if !s.queue.contains(wid) { s.queue.push(wid) }
 }
 
+/// Tells the bridge which windows are on their way out, because the rest of their app stays in.
+priv fn returning(s: State) needs { Mac } {
+    let all: Vec<u64> = [s.cur.win.wid]
+    for it in s.items { if s.cur.batch != 0 && it.batch == s.cur.batch && it.win.wid != s.cur.win.wid { all.push(it.win.wid) } }
+    let _ = Mac.send("back", std.json.encode(all))
+}
+
 /// Opens the returning windows out of sight while the picture is still climbing out.
 priv fn lift(s: State) needs { Mac } {
+    returning(s)
     for it in s.items {
         if it.win.wid == s.cur.win.wid || (s.cur.batch != 0 && it.batch == s.cur.batch) { Mac.lift(it.win.wid) }
     }
@@ -462,6 +473,7 @@ priv fn lift(s: State) needs { Mac } {
 priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     let w = s.cur.win.clone()
     let batch = s.cur.batch
+    returning(s)
     // The rest of the batch goes back too, back to front, so the front one stays in front.
     if batch != 0 {
         let rest: Vec<u64> = []
@@ -977,9 +989,11 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
         }
         .Home => { let _ = Mac.send("open", HOME_URL) }
         .Quit => {
-            // Nothing stays hidden behind an app that is no longer running.
-            for it in s.items {
-                let w = it.win
+            // Nothing stays hidden behind an app that is no longer running. The front one goes last.
+            let j: u64 = s.items.len()
+            while j > 0 {
+                j -= 1
+                let w = s.items[j].win
                 let _ = Mac.bring_back(w.wid, w.x.to_f32(), w.y.to_f32(), w.w.to_f32(), w.h.to_f32())
             }
             s.items.clear()

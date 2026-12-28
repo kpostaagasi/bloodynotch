@@ -606,33 +606,78 @@ uint64_t nt_window_state(uint64_t wid) {
     return app.hidden ? 1 : 2;
 }
 
-/// Puts the window away without closing it. An app with one window is hidden, which is instant;
-/// otherwise the window is parked in the screen corner and minimized, so the Dock's own
-/// animation stays out of sight.
-uint64_t nt_put_away(uint64_t wid) {
-    AXUIElementRef w = window_ref(wid);
-    if (!w) return 0;
+static pid_t pid_of(uint64_t wid) {
     pid_t pid = 0;
-    AXUIElementGetPid(w, &pid);
-    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    AXUIElementRef w = window_ref(wid);
+    return w && AXUIElementGetPid(w, &pid) == kAXErrorSuccess ? pid : 0;
+}
+
+/// Whether every window the app shows is one of `wids`.
+static BOOL shows_only(pid_t pid, NSSet<NSNumber *> *wids) {
     AXUIElementRef ax = AXUIElementCreateApplication(pid);
-    NSUInteger visible = 0;
-    for (id other in standard_windows(ax)) if (!ax_true((__bridge AXUIElementRef)other, kAXMinimizedAttribute)) visible++;
-    CFRelease(ax);
-    if (visible <= 1) {
-        // `hide` often answers NO and hides anyway; `nt_window_state` tells the truth afterwards.
-        [app hide];
-        [g_app_hidden addObject:@(wid)];
-        return 1;
+    AXUIElementSetMessagingTimeout(ax, 0.25f);
+    BOOL only = YES;
+    for (id w in standard_windows(ax)) {
+        CGWindowID wid = 0;
+        if (ax_true((__bridge AXUIElementRef)w, kAXMinimizedAttribute)) continue;
+        if (_AXUIElementGetWindow((__bridge AXUIElementRef)w, &wid) != kAXErrorSuccess || ![wids containsObject:@(wid)]) only = NO;
     }
+    CFRelease(ax);
+    return only;
+}
+
+/// Windows about to be put away in one go. An app that loses all of its windows is hidden, which is
+/// instant and shows nothing; the others are left to `nt_put_away`.
+static void away_together(NSArray<NSNumber *> *wids) {
+    NSSet<NSNumber *> *going = [NSSet setWithArray:wids];
+    [g_app_hidden minusSet:going];
+    NSMutableOrderedSet<NSNumber *> *found = [NSMutableOrderedSet orderedSet];
+    for (NSNumber *n in wids) if (pid_of(n.unsignedLongLongValue)) [found addObject:@(pid_of(n.unsignedLongLongValue))];
+    NSArray<NSNumber *> *pids = found.array;
+    if (!pids.count) return;
+    BOOL *whole = calloc(pids.count, sizeof(BOOL));
+    // Each app answers for itself, so they can all be asked at once.
+    dispatch_apply(pids.count, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) { whole[i] = shows_only(pids[i].intValue, going); });
+    for (NSUInteger i = 0; i < pids.count; i++) {
+        if (!whole[i]) continue;
+        // `hide` often answers NO and hides anyway; `nt_window_state` tells the truth afterwards.
+        [[NSRunningApplication runningApplicationWithProcessIdentifier:pids[i].intValue] hide];
+        for (NSNumber *n in wids) if (pid_of(n.unsignedLongLongValue) == pids[i].intValue) [g_app_hidden addObject:n];
+    }
+    free(whole);
+}
+
+/// Moves the window into the screen corner, where the Dock's own animation stays out of sight, and
+/// minimizes it.
+static BOOL tuck(AXUIElementRef w) {
     NSRect s = NSScreen.screens.firstObject.frame;
     CGPoint corner = { s.size.width - 2, s.size.height - 2 };
-    CGRect before = ax_frame(w);
     AXValueRef v = AXValueCreate(kAXValueTypeCGPoint, &corner);
     AXUIElementSetAttributeValue(w, kAXPositionAttribute, v);
     CFRelease(v);
-    if (AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanTrue) == kAXErrorSuccess) return 1;
-    v = AXValueCreate(kAXValueTypeCGPoint, &before.origin);
+    return AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanTrue) == kAXErrorSuccess;
+}
+
+/// Windows about to come back in one go. When their app was hidden, those of its windows that stay
+/// behind are minimized instead, or they would all show up.
+static void back_together(NSArray<NSNumber *> *wids) {
+    NSMutableSet<NSNumber *> *apps = [NSMutableSet set];
+    for (NSNumber *n in wids) if ([g_app_hidden containsObject:n]) [apps addObject:@(pid_of(n.unsignedLongLongValue))];
+    for (NSNumber *n in g_app_hidden.allObjects) {
+        if ([wids containsObject:n] || ![apps containsObject:@(pid_of(n.unsignedLongLongValue))]) continue;
+        tuck(window_ref(n.unsignedLongLongValue));
+        [g_app_hidden removeObject:n];
+    }
+}
+
+/// Puts the window away without closing it.
+uint64_t nt_put_away(uint64_t wid) {
+    AXUIElementRef w = window_ref(wid);
+    if (!w) return 0;
+    if ([g_app_hidden containsObject:@(wid)]) return 1;   // gone with its app
+    CGRect before = ax_frame(w);
+    if (tuck(w)) return 1;
+    AXValueRef v = AXValueCreate(kAXValueTypeCGPoint, &before.origin);
     AXUIElementSetAttributeValue(w, kAXPositionAttribute, v);
     CFRelease(v);
     return 0;
@@ -682,15 +727,21 @@ uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     CGPoint p = { x, y };
     CGSize s = { width, height };
-    AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &p), sv = AXValueCreate(kAXValueTypeCGSize, &s);
     if ([g_app_hidden containsObject:@(wid)]) [app unhide];
-    AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
-    AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanFalse);
-    AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
-    AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
+    // A window that went away with its app is still in its place. Moving it there again would make
+    // the app push it back from the edge of the screen.
+    CGRect at = ax_frame(w);
+    BOOL moved = fabs(at.origin.x - x) > 1 || fabs(at.origin.y - y) > 1 || fabs(at.size.width - width) > 1 || fabs(at.size.height - height) > 1;
+    if (moved || ax_true(w, kAXMinimizedAttribute)) {
+        AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &p), sv = AXValueCreate(kAXValueTypeCGSize, &s);
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
+        AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanFalse);
+        AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
+        AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
+        CFRelease(pv);
+        CFRelease(sv);
+    }
     AXUIElementPerformAction(w, kAXRaiseAction);
-    CFRelease(pv);
-    CFRelease(sv);
     bring_forward(pid);
     [g_app_hidden removeObject:@(wid)];
     [g_windows removeObjectForKey:@(wid)];
@@ -1169,8 +1220,8 @@ static NSRect box_from(NSString *text) {
     return NSMakeRect(NSMidX(s) + x, NSMaxY(s) - y - h, w, h);
 }
 
-/// A JSON list of strings, empty when it is anything else.
-static NSArray<NSString *> *list_from(NSString *text) {
+/// What a JSON list holds, nothing when it is anything else.
+static NSArray *list_from(NSString *text) {
     id list = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     return [list isKindOfClass:NSArray.class] ? list : @[];
 }
@@ -1203,6 +1254,8 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"tasks"]) day_tasks();
         else if ([c isEqual:@"ransom"]) day_ransom(list_from(a));
         else if ([c isEqual:@"go"]) [g_player go];
+        else if ([c isEqual:@"away"]) away_together(list_from(a));
+        else if ([c isEqual:@"back"]) back_together(list_from(a));
         else if ([c isEqual:@"front"]) bring_forward((pid_t)number);
         else if ([c isEqual:@"names"]) pulse_names(a);
         else if ([c isEqual:@"attach"]) pulse_attach(a);

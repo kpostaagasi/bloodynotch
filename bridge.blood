@@ -35,7 +35,7 @@ pub service Mac {
     fn login_at_start(on: u64) -> u64
     fn login_wanted() -> u64
     /// Everything with a name and one argument: "seek", "volume", "output", "open", "thumb", "carry",
-    /// "forget", "airdrop", "awake", "mirror", "askday", "done", "go", "names", "watch", "front", "quit",
+    /// "forget", "airdrop", "awake", "mirror", "askday", "done", "go", "away", "back", "names", "watch", "front", "quit",
     /// "attach", "drain", "tone", "tasks", "ransom", and "run" with the parts to keep running.
     fn send(cmd: [u8], arg: [u8]) -> u64
     /// The terminal or app behind a window of process `pid`, as one `Vital`.

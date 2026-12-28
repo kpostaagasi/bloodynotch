@@ -97,9 +97,12 @@ static NSString *name_from(NSArray<NSString *> *args, const char *comm) {
     return first;
 }
 
+/// When a process began. Together with its number that tells it from every other one.
+static NSNumber *start_of(struct kinfo_proc *p) { return @(p->kp_proc.p_starttime.tv_sec * 1000000LL + p->kp_proc.p_starttime.tv_usec); }
+
 static NSString *program(struct kinfo_proc *p) {
     pid_t pid = p->kp_proc.p_pid;
-    NSNumber *start = @(p->kp_proc.p_starttime.tv_sec * 1000000LL + p->kp_proc.p_starttime.tv_usec);
+    NSNumber *start = start_of(p);
     // A program can turn into another one, so names are looked up again after a while.
     NSArray *known = g_names[@(pid)];
     if ([known[0] isEqual:start] && g_look - [known[2] unsignedIntValue] < 30) return known[1];
@@ -225,19 +228,51 @@ static uint64_t time_spent(NSArray<NSNumber *> *group) {
     return sum * tb.numer / tb.denom;
 }
 
+/// The process macOS holds responsible for this one. That stays the same and asking is slow, so each
+/// is asked about once.
+static pid_t owner(struct kinfo_proc *p) {
+    static pid_t (*responsible)(pid_t);
+    static NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *known;   // process -> its start, its owner
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        responsible = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
+        known = [NSMutableDictionary dictionary];
+    });
+    if (!responsible) return 0;
+    if (known.count > 5000) [known removeAllObjects];
+    NSNumber *pid = @(p->kp_proc.p_pid), *start = start_of(p);
+    NSArray<NSNumber *> *had = known[pid];
+    if (![had[0] isEqual:start]) known[pid] = had = @[ start, @(responsible(pid.intValue)) ];
+    return had[1].intValue;
+}
+
 /// The app's own process and every helper macOS counts as its.
 static NSArray<NSNumber *> *helpers(pid_t app) {
-    static pid_t (*responsible)(pid_t);
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ responsible = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid"); });
     NSMutableArray *out = [NSMutableArray array];
     uid_t me = getuid();
     for (size_t i = 0; i < g_count; i++) {
-        pid_t pid = g_table[i].kp_proc.p_pid;
-        if (g_table[i].kp_eproc.e_ucred.cr_uid != me) continue;
-        if (pid == app || g_table[i].kp_eproc.e_ppid == app || (responsible && responsible(pid) == app)) [out addObject:@(pid)];
+        struct kinfo_proc *p = &g_table[i];
+        if (p->kp_eproc.e_ucred.cr_uid != me) continue;
+        if (p->kp_proc.p_pid == app || p->kp_eproc.e_ppid == app || owner(p) == app) [out addObject:@(p->kp_proc.p_pid)];
     }
     return out;
+}
+
+/// The running apps that agents live in. Going through all apps is slow, so this is only done after
+/// one has come or gone.
+static NSArray<NSRunningApplication *> *agent_apps(void) {
+    static NSArray<NSRunningApplication *> *found;
+    static BOOL stale = YES;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSNotificationName name in @[ NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification ])
+            [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; stale = YES; }];
+    });
+    if (!stale) return found;
+    stale = NO;
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) if ([g_agent_apps containsObject:app.bundleIdentifier ?: @""]) [all addObject:app];
+    return found = all;
 }
 
 static void fill_app(NTSpot *s, NSRunningApplication *app) {
@@ -337,10 +372,11 @@ static void scan(void) {
         fill(spot(tty), ttys[tty], app);
         [here addObject:tty];
     }
-    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
-        NSString *ident = [NSString stringWithFormat:@"app:%d", app.processIdentifier];
-        if (!(g_on && [g_agent_apps containsObject:app.bundleIdentifier ?: @""]) && ![g_watched containsObject:ident]) continue;
-        fill_app(spot(ident), app);
+    NSMutableDictionary<NSString *, NSRunningApplication *> *apps = [NSMutableDictionary dictionary];
+    if (g_on) for (NSRunningApplication *app in agent_apps()) apps[[NSString stringWithFormat:@"app:%d", app.processIdentifier]] = app;
+    for (NSString *ident in g_watched) if ([ident hasPrefix:@"app:"] && !apps[ident]) apps[ident] = [NSRunningApplication runningApplicationWithProcessIdentifier:[ident substringFromIndex:4].intValue];
+    for (NSString *ident in apps) {
+        fill_app(spot(ident), apps[ident]);
         [here addObject:ident];
     }
     for (NSString *ident in g_spots.allKeys) if (![here containsObject:ident]) [g_spots removeObjectForKey:ident];

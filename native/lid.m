@@ -70,7 +70,8 @@ static int ask(IOHIDDeviceRef device) {
 - (void)look {
     int angle = ask(self.device);
     CFTimeInterval now = CFAbsoluteTimeGetCurrent();
-    if (angle >= 0 && angle != self.angle) {
+    // One degree up or down is only a shaking desk.
+    if (angle >= 0 && abs(angle - self.angle) > 1) {
         self.angle = angle;
         self.changed = now;
         if (!self.moving) { self.moving = YES; [self askEvery:MOVE_MS]; }

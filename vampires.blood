@@ -82,8 +82,6 @@ priv fn draw_drinker(s: State, i: u64, mut v: ui.View<Msg>) {
     let d = s.drain.apps[i]
     let hot = v.hover_within(v.id_at("cell", i))
     v.col_at("cell", i, ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 104.0 }, gap: 6.0, align: .Center }) { mut v =>
-        v.on_click(Msg.Stake { pid: d.pid })
-        v.describe_click_label("Quit ${d.app}")
         app_icon("ic", d.path, 42.0, mut v)
         line("n", d.app, CELL_W - 8.0, if hot { ink() } else { ink_2() }, font(11.0, ui.FACE_MEDIUM), mut v)
         v.row("low", ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
@@ -121,10 +119,10 @@ priv fn draw_thirst(s: State, w: f32, mut v: ui.View<Msg>) {
     v.row("big", ui.Box { w: .Hug, gap: 8.0, align: .End }) { mut v =>
         if !s.power.plugged && left > 0 {
             v.text("n", "${left / 60}:${two(left % 60)}", cap_st(ink(), number(34.0), mut v))
-            v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v => v.text("t", "left at this pace", cap_st(ink_2(), font(12.0), mut v)) }
+            v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 6.0 } }) { mut v => v.text("t", "left at this pace", cap_st(ink_2(), font(12.0), mut v)) }
         } else if d.load > 0.2 {
             v.text("n", watts_text(d.load), cap_st(ink(), number(34.0), mut v))
-            v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v => v.text("t", "watts in all", cap_st(ink_2(), font(12.0), mut v)) }
+            v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 6.0 } }) { mut v => v.text("t", "watts in all", cap_st(ink_2(), font(12.0), mut v)) }
         }
     }
 }

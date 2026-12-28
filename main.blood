@@ -493,9 +493,7 @@ priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
 priv fn settle_lid(mut s: State) {
     if !s.lid.poured { return }
     for it in s.items { if it.tilt { return } }
-    s.lid.poured = false
-    s.lid.rest = s.lid.angle
-    s.lid.left = 0
+    s.lid.place(s.lid.angle)
 }
 
 /// Forgets windows the user has already brought back by hand.

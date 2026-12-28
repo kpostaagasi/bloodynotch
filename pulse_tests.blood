@@ -45,6 +45,13 @@ test "a program that draws itself at the start is not at work yet" {
     assert !l.working
 }
 
+test "an app that is starting up is not at work yet" {
+    let l = Life.meet(Vital { id: "app:12", name: "Claude", pid: 12, born: T0 })
+    for k in 0..38i64 { assert l.hear(Vital { id: "app:12", name: "Claude", born: T0, wrote: T0 + k * 1_000 }, T0 + k * 1_000) is .None }
+    for k in 41..46i64 { let _ = l.hear(Vital { id: "app:12", name: "Claude", born: T0, wrote: T0 + k * 1_000 }, T0 + k * 1_000) }
+    assert l.working
+}
+
 test "what the bridge knows for certain counts at once" {
     let l = Life.meet(Vital { id: "hc:studio/t7", name: "omp", cwd: "/home/me/api", machine: "studio" })
     assert l.place == "api on studio" && l.agent

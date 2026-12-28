@@ -544,11 +544,11 @@ priv fn answer(ix: u64, label: str, icon: str, right: str, w: f32, mut v: ui.Vie
     v.stack_at("ans", ix, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: cell }) { mut v =>
         v.on_click(Msg.Pick { n: ix + 1 })
         if k > 0.004 { v.canvas_static("rise", ui.Size { w, h }) { mut c => paint_pool(mut c, w, h, h + 3.0 - (h + 9.0) * k, k * 5.0, 3.0 * (1.0 - k), ix.to_f32() * 70.0, blood(1.0)) } }
-        v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 9.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+        v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 8.0, align: .Center, pad: ui.Insets { left: 12.0, right: 10.0 } }) { mut v =>
             v.row("n", ui.Box { w: .Fixed { pt: 8.0 }, justify: .Center }) { mut v => v.text("d", "${ix + 1}", cap_st(ui.Color.mix_srgb(ink_3(), ink(), k), number(13.0), mut v)) }
             if !icon.is_empty() { app_icon("i", icon, 20.0, mut v) }
-            // What the digit, the icon and the time leave, with a gap of 9 between them.
-            let room = w - 24.0 - 17.0 - (if icon.is_empty() { 0.0 } else { 29.0 }) - (if right.is_empty() { 0.0 } else if right == ">" { 18.0 } else { 41.0 })
+            // What the digit, the icon and the time leave, with a gap of 8 between them.
+            let room = w - 22.0 - 16.0 - (if icon.is_empty() { 0.0 } else { 28.0 }) - (if right.is_empty() { 0.0 } else if right == ">" { 17.0 } else { 38.0 })
             v.row("say", ui.Box { w: .Fixed { pt: room }, align: .Center }) { mut v => line("l", label, room, ink(), font(12.5, ui.FACE_MEDIUM), mut v) }
             if right == ">" { symbol("go", "chevron.right", 9.0, ui.Color.mix_srgb(ink_2(), ink(), k), mut v) }
             else if !right.is_empty() { v.text("r", right, cap_st(ui.Color.mix_srgb(ink_2(), ink(), k), number(13.5), mut v)) }

@@ -60,8 +60,9 @@ const STREAK: u64 = 3
 const STILL: i64 = 5_000
 /// The same for what is seen from further away: other machines and whole apps.
 const STILL_FAR: i64 = 8_000
-/// A program that has just started is only drawing itself.
+/// A program that has just started is only drawing itself, and an app takes longer to wake up.
 const NEWBORN: i64 = 9_000
+const NEWBORN_APP: i64 = 40_000
 /// Seconds the monitor remembers.
 const MEMORY: i64 = 16
 /// Work shorter than this ends without a word.
@@ -71,8 +72,9 @@ const WORTH_TELLING: i64 = 5_000
 pub const WINDOWS_TO_ELSEWHERE: str = "ssh,mosh-client,et,tmux,zellij,screen,hc,herdr-core"
 
 /// Agents that live in an app of their own, by bundle id: Claude, Codex, Hermes, DeepSeek Harness,
-/// OpenCode, Antigravity, Cursor and Conductor.
-pub const AGENT_APPS: str = "com.anthropic.claudefordesktop,com.openai.codex,com.nousresearch.hermes-bundled,com.deepseek.dsh,ai.opencode.desktop,com.google.antigravity,com.todesktop.230313mzl4w4u92,com.conductor.app"
+/// OpenCode and Conductor. Editors with an agent inside are left out, because they are busy for
+/// other reasons as well.
+pub const AGENT_APPS: str = "com.anthropic.claudefordesktop,com.openai.codex,com.nousresearch.hermes-bundled,com.deepseek.dsh,ai.opencode.desktop,com.conductor.app"
 
 /// Program names of the agents, each followed by the name people know it by.
 priv fn known_agents() -> Vec<(str, str)> {
@@ -119,6 +121,7 @@ pub fn Life.meet(v: Vital) -> Life {
 
 /// Takes in one look, made at `ms`.
 pub fn Life.hear(mut l: Life, v: Vital, ms: i64) -> Turn {
+    let app = l.id.starts_with("app:")
     let moved = v.wrote > l.wrote
     let typed = v.read > l.read
     l.wrote = v.wrote
@@ -133,13 +136,13 @@ pub fn Life.hear(mut l: Life, v: Vital, ms: i64) -> Turn {
     }
     if moved {
         // Letters appear while you type them; that is your work, not the agent's.
-        if !typed && ms - v.born > NEWBORN { l.streak += 1 }
+        if !typed && ms - v.born > (if app { NEWBORN_APP } else { NEWBORN }) { l.streak += 1 }
         if l.working || !typed { l.beat(ms) } else { l.last = ms }
     } else {
         l.streak = 0
     }
     if !l.working && l.streak >= STREAK { return l.begin(ms - (STREAK - 1).to_i64() * 1_000) }
-    let far = l.id.starts_with("app:") || ",${WINDOWS_TO_ELSEWHERE},".contains(",${v.name},")
+    let far = app || ",${WINDOWS_TO_ELSEWHERE},".contains(",${v.name},")
     if l.working && ms - l.last >= (if far { STILL_FAR } else { STILL }) { return l.stop() }
     .None
 }

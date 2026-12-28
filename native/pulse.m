@@ -213,6 +213,7 @@ static void fill_app(NTSpot *s, NSRunningApplication *app) {
     s.pid = app.processIdentifier;
     s.path = app.bundleURL.path ?: @"";
     s.says = @"";
+    s.born = (long long)(app.launchDate.timeIntervalSince1970 * 1000);
     s.group = helpers(app.processIdentifier);
     s.spent = time_spent(s.group);
 }

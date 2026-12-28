@@ -27,6 +27,26 @@ test "a quick dip pours, the way back lifts" {
     assert swing(mut l, 97.0, 12_000, 300) is .None
     assert swing(mut l, 106.0, 14_000, 300) is .Lift
     assert !l.poured
+    // Going all the way up right after that is not a new dip.
+    assert swing(mut l, 110.0, 14_600, 300) is .None && l.rest == 110.0
+}
+
+test "lifting counts from the lowest point, even when the screen ends up lower" {
+    let l = standing(110.0)
+    assert swing(mut l, 90.0, 10_000, 400) is .Pour
+    assert swing(mut l, 70.0, 12_000, 400) is .None
+    // The hand lets go and the lid springs back a little.
+    assert swing(mut l, 73.0, 12_800, 100) is .None && l.poured
+    assert swing(mut l, 86.0, 14_000, 400) is .Lift
+    assert !l.poured && l.rest == 86.0
+}
+
+test "a lid closed on held windows gives them back when it opens" {
+    let l = standing(110.0)
+    assert swing(mut l, 90.0, 10_000, 400) is .Pour
+    assert swing(mut l, 0.0, 12_000, 700) is .None && l.poured
+    assert swing(mut l, 84.0, 90_000, 900) is .Lift
+    assert l.rest == 84.0
 }
 
 test "a slow change is only a new place for the screen" {

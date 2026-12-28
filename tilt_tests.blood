@@ -1,0 +1,65 @@
+/// When the lid means it, and when somebody just moved the screen.
+namespace bloodynotch
+
+priv fn standing(angle: f32) -> Lid {
+    let l = Lid {}
+    let _ = l.move_to(angle, 1_000)
+    let _ = l.settle(1_240)
+    l
+}
+
+/// Moves the lid to `to` in even steps that take `ms` in all, and lets it stop there.
+priv fn swing(mut l: Lid, to: f32, from_ms: i64, ms: i64) -> Tilt {
+    let start = l.angle
+    let got = Tilt.None
+    for k in 1..11i64 {
+        let t = l.move_to(start + (to - start) * k.to_f32() / 10.0, from_ms + ms * k / 10)
+        if !(t is .None) { got = t }
+    }
+    let t = l.settle(from_ms + ms + 240)
+    if t is .None { got } else { t }
+}
+
+test "a quick dip pours, the way back lifts" {
+    let l = standing(110.0)
+    assert swing(mut l, 90.0, 10_000, 400) is .Pour
+    assert l.poured && l.rest == 110.0
+    assert swing(mut l, 97.0, 12_000, 300) is .None
+    assert swing(mut l, 106.0, 14_000, 300) is .Lift
+    assert !l.poured
+}
+
+test "a slow change is only a new place for the screen" {
+    let l = standing(110.0)
+    assert swing(mut l, 88.0, 10_000, 3_000) is .None
+    assert l.rest == 88.0 && !l.poured
+}
+
+test "a small nudge does nothing" {
+    let l = standing(110.0)
+    assert swing(mut l, 99.0, 10_000, 300) is .None
+    assert l.rest == 99.0
+}
+
+test "closing the lid pours nothing, and opening it again starts afresh" {
+    let l = standing(110.0)
+    assert swing(mut l, 0.0, 10_000, 700) is .None
+    assert swing(mut l, 84.0, 90_000, 900) is .None
+    assert l.rest == 84.0
+}
+
+test "lifting past the old place makes that the new one" {
+    let l = standing(95.0)
+    assert swing(mut l, 120.0, 10_000, 500) is .None
+    assert l.rest == 120.0
+    assert swing(mut l, 100.0, 12_000, 500) is .Pour
+}
+
+test "the mouth opens with the lid" {
+    let l = standing(110.0)
+    assert l.lean() == 0.0
+    let _ = l.move_to(100.0, 10_000)
+    assert l.lean() > 0.4 && l.lean() < 0.7
+    let _ = l.move_to(20.0, 10_100)
+    assert l.lean() == 0.0
+}

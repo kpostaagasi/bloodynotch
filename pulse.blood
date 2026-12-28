@@ -1,0 +1,351 @@
+/// The pulse of the agents: who is at work in a terminal, who has stopped, and the heart monitor
+/// that shows it.
+///
+/// Nothing has to be set up in the agents. The bridge reports when something was last written to a
+/// terminal and when a key was last read from it. An agent at work draws all the time, even while
+/// it waits for a command; one that is done, or has a question, draws nothing.
+namespace bloodynotch
+
+/// One look at a terminal, an app or a session on another machine.
+@derive(std.Json)
+pub struct Vital {
+    /// "ttys003", "app:1234" or "hc:oracle/t7".
+    pub id: str = ""
+    /// The program as the system calls it, such as "claude"; empty at a bare prompt.
+    pub name: str = ""
+    /// The folder it runs in.
+    pub cwd: str = ""
+    /// The app its window belongs to: path for the icon, process for bringing it forward.
+    pub path: str = ""
+    pub pid: u64 = 0
+    /// The other machine it runs on.
+    pub machine: str = ""
+    /// Last output, last key and first breath, in Unix milliseconds.
+    pub wrote: i64 = 0
+    pub read: i64 = 0
+    pub born: i64 = 0
+    /// "working" or "still" when the bridge knows for certain, otherwise empty.
+    pub says: str = ""
+}
+
+/// What the looks add up to.
+pub struct Life {
+    pub id: str = ""
+    pub name: str = ""
+    pub place: str = ""
+    pub path: str = ""
+    pub pid: u64 = 0
+    /// One of the agents we know; everything else is only watched for a window that waits for it.
+    pub agent: bool = false
+    pub working: bool = false
+    /// When this stretch of work began and when the screen last moved, in Unix milliseconds.
+    pub since: i64 = 0
+    pub last: i64 = 0
+    /// It stopped and nobody has looked yet.
+    pub unseen: bool = false
+    pub wrote: i64 = 0
+    pub read: i64 = 0
+    /// Looks in a row that found something new.
+    pub streak: u64 = 0
+    /// The seconds in which its screen moved, oldest first. The monitor draws these.
+    pub beats: Vec<i64> = []
+}
+
+@derive(Copy, Eq, std.Show)
+pub enum Turn { None, Began, Stopped }
+
+/// Looks in a row, a second apart, before output counts as work.
+const STREAK: u64 = 3
+/// How long a screen has to be still before the work counts as over, in milliseconds.
+const STILL: i64 = 5_000
+/// The same for what is seen from further away: other machines and whole apps.
+const STILL_FAR: i64 = 8_000
+/// A program that has just started is only drawing itself.
+const NEWBORN: i64 = 9_000
+/// Seconds the monitor remembers.
+const MEMORY: i64 = 16
+/// Work shorter than this ends without a word.
+const WORTH_TELLING: i64 = 5_000
+
+/// Programs that only show the screen of another one.
+pub const WINDOWS_TO_ELSEWHERE: str = "ssh,mosh-client,et,tmux,zellij,screen,hc,herdr-core"
+
+/// Agents that live in an app of their own, by bundle id: Claude, Codex, Hermes, DeepSeek Harness,
+/// OpenCode, Antigravity, Cursor and Conductor.
+pub const AGENT_APPS: str = "com.anthropic.claudefordesktop,com.openai.codex,com.nousresearch.hermes-bundled,com.deepseek.dsh,ai.opencode.desktop,com.google.antigravity,com.todesktop.230313mzl4w4u92,com.conductor.app"
+
+/// Program names of the agents, each followed by the name people know it by.
+priv fn known_agents() -> Vec<(str, str)> {
+    [
+        ("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("omp", "omp"), ("pi", "Pi"), ("hermes", "Hermes"),
+        ("agy", "Antigravity"), ("antigravity", "Antigravity"), ("gemini", "Gemini"), ("dsh", "DeepSeek Harness"), ("cursor-agent", "Cursor"),
+        ("copilot", "Copilot"), ("amp", "Amp"), ("droid", "Droid"), ("goose", "Goose"), ("aider", "Aider"), ("crush", "Crush"),
+        ("qwen", "Qwen Code"), ("kimi", "Kimi"), ("grok", "Grok"), ("kiro-cli", "Kiro"), ("cline", "Cline"), ("kilo", "Kilo Code"),
+        ("auggie", "Auggie"), ("openhands", "OpenHands"),
+    ]
+}
+
+/// The names the bridge should look for, separated by commas.
+pub fn agent_programs() -> str {
+    let out = ""
+    for a in known_agents() {
+        if !out.is_empty() { out.push(",") }
+        out.push(a.0)
+    }
+    out
+}
+
+/// "Claude Code" for "claude"; empty for a program that is not an agent.
+pub fn agent_name(program: str) -> str {
+    for a in known_agents() { if a.0 == program { return a.1.clone() } }
+    ""
+}
+
+/// Where `v` runs, in a word or two.
+priv fn place_of(v: Vital) -> str {
+    let folder = if v.cwd.is_empty() || v.cwd == "/" { "" } else { file_name(v.cwd) }
+    if v.machine.is_empty() { folder } else if folder.is_empty() { v.machine.clone() } else { "${folder} on ${v.machine}" }
+}
+
+/// A life seen for the first time. What its screen did before does not count.
+pub fn Life.meet(v: Vital) -> Life {
+    let app = v.id.starts_with("app:")
+    let known = agent_name(v.name)
+    Life {
+        id: v.id.clone(), name: if app || known.is_empty() { v.name.clone() } else { known.clone() }, place: place_of(v), path: v.path.clone(), pid: v.pid,
+        agent: app || !known.is_empty(), wrote: v.wrote, read: v.read, last: v.wrote,
+    }
+}
+
+/// Takes in one look, made at `ms`.
+pub fn Life.hear(mut l: Life, v: Vital, ms: i64) -> Turn {
+    let moved = v.wrote > l.wrote
+    let typed = v.read > l.read
+    l.wrote = v.wrote
+    l.read = v.read
+    if v.says == "still" {
+        l.streak = 0
+        return if l.working { l.stop() } else { .None }
+    }
+    if v.says == "working" {
+        l.beat(ms)
+        return if l.working { .None } else { l.begin(ms) }
+    }
+    if moved {
+        // Letters appear while you type them; that is your work, not the agent's.
+        if !typed && ms - v.born > NEWBORN { l.streak += 1 }
+        if l.working || !typed { l.beat(ms) } else { l.last = ms }
+    } else {
+        l.streak = 0
+    }
+    if !l.working && l.streak >= STREAK { return l.begin(ms - (STREAK - 1).to_i64() * 1_000) }
+    let far = l.id.starts_with("app:") || ",${WINDOWS_TO_ELSEWHERE},".contains(",${v.name},")
+    if l.working && ms - l.last >= (if far { STILL_FAR } else { STILL }) { return l.stop() }
+    .None
+}
+
+priv fn Life.begin(mut l: Life, ms: i64) -> Turn {
+    l.working = true
+    l.since = ms
+    l.unseen = false
+    .Began
+}
+
+priv fn Life.stop(mut l: Life) -> Turn {
+    l.working = false
+    l.streak = 0
+    .Stopped
+}
+
+/// Remembers that the screen moved in this second.
+priv fn Life.beat(mut l: Life, ms: i64) {
+    l.last = ms
+    let sec = ms / 1_000
+    if l.beats.contains(sec) { return }
+    l.beats.push(sec)
+    l.beats.retain { b => sec - b < MEMORY }
+}
+
+/// How long it has been at work, or was until it stopped, in seconds.
+pub fn Life.worked(l: Life, ms: i64) -> i64 { ((if l.working { ms } else { l.last }) - l.since) / 1_000 }
+
+// ---------------------------------------------------------------- all of them
+
+pub fn life_of(s: State, id: str) -> Option<u64> { s.lives.find_index { l => l.id == id } }
+
+/// The agents: those waiting for you first, then those at work, then the rest.
+pub fn agents(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for rank in 0..3u64 {
+        for i in 0..s.lives.len() {
+            let l = s.lives[i]
+            let mine: u64 = if l.unseen { 0 } else if l.working { 1 } else { 2 }
+            if l.agent && mine == rank { out.push(i) }
+        }
+    }
+    out
+}
+
+/// How many agents are at work, and how many have stopped without anybody looking.
+pub fn beating(s: State) -> u64 {
+    let n: u64 = 0
+    for l in s.lives { if l.agent && l.working { n += 1 } }
+    n
+}
+
+pub fn flatlined(s: State) -> u64 {
+    let n: u64 = 0
+    for l in s.lives { if l.agent && l.unseen { n += 1 } }
+    n
+}
+
+/// The seconds in which any agent moved: the pulse of the notch itself.
+pub fn all_beats(s: State) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for l in s.lives {
+        if !l.agent { continue }
+        for b in l.beats { if !out.contains(b) { out.push(b) } }
+    }
+    out
+}
+
+/// Whether any monitor still has a beat on it to draw.
+pub fn tracing(s: State, secs: i64) -> bool {
+    for l in s.lives {
+        if !l.agent || l.beats.is_empty() { continue }
+        if s.ms / 1_000 - l.beats[l.beats.len() - 1] <= secs { return true }
+    }
+    false
+}
+
+/// "12 s", "4 min" or "1 h 20 min".
+pub fn span(secs: i64) -> str {
+    if secs < 60 { return "${secs} s" }
+    let m = (secs + 30) / 60
+    if m < 60 { "${m} min" } else if m % 60 == 0 { "${m / 60} h" } else { "${m / 60} h ${m % 60} min" }
+}
+
+// ---------------------------------------------------------------- the monitor
+
+/// One heartbeat: where its corners are, and how high. Up is negative.
+const BEAT_N: u64 = 13
+const BEAT_X: [f32; 13] = [0.0, 0.16, 0.22, 0.28, 0.36, 0.39, 0.445, 0.505, 0.55, 0.66, 0.735, 0.81, 1.0]
+const BEAT_Y: [f32; 13] = [0.0, 0.0, -0.13, 0.0, 0.0, 0.13, -1.0, 0.36, 0.0, 0.0, -0.21, 0.0, 0.0]
+
+/// The part of one second between `a` and `b` (0 to 1), `wide` points for the whole of it.
+priv fn trace_part(mut c: ui.canvas.Ctx, x: f32, wide: f32, y: f32, amp: f32, alive: bool, a: f32, b: f32, st: ui.canvas.StrokeStyle) {
+    if b - a < 0.004 { return }
+    if !alive { c.line(pt(x + wide * a, y), pt(x + wide * b, y), st); return }
+    for j in 0..BEAT_N - 1 {
+        let from = std.f32.max(BEAT_X[j], a)
+        let to = std.f32.min(BEAT_X[j + 1], b)
+        if to <= from { continue }
+        let rise = (BEAT_Y[j + 1] - BEAT_Y[j]) / (BEAT_X[j + 1] - BEAT_X[j])
+        let y0 = y + amp * (BEAT_Y[j] + rise * (from - BEAT_X[j]))
+        let y1 = y + amp * (BEAT_Y[j] + rise * (to - BEAT_X[j]))
+        c.line(pt(x + wide * from, y0), pt(x + wide * to, y1), st)
+    }
+}
+
+/// No two beats are quite the same height.
+priv fn strength(sec: i64) -> f32 { 0.80 + 0.05 * ((sec * 7) % 5).to_f32() }
+
+/// The last `secs` seconds as a heart monitor shows them. The pen runs from left to right over and
+/// over, wiping what it is about to write on.
+priv fn paint_trace(mut c: ui.canvas.Ctx, w: f32, y: f32, amp: f32, width: f32, secs: u64, beats: Vec<i64>, ms: i64) {
+    let now = ms / 1_000
+    let part = (ms % 1_000).to_f32() / 1_000.0
+    let wide = w / secs.to_f32()
+    let wiped = 12.0 / wide
+    let n = secs.to_i64()
+    let pen = now % n
+    for i in 0..secs {
+        let age = (pen - i.to_i64() + n) % n
+        let x = wide * i.to_f32()
+        let old = stroke(width, ui.Color.mix_srgb(blood(1.0), clot(1.0), 0.85 * (if age == 0 { n } else { age }).to_f32() / n.to_f32()))
+        if age == 0 {
+            // The pen is in this one: this second before it, the one from the last round after it.
+            trace_part(mut c, x, wide, y, amp * strength(now), beats.contains(now), 0.0, part, stroke(width, blood(1.0)))
+            trace_part(mut c, x, wide, y, amp * strength(now - n), beats.contains(now - n), part + wiped, 1.0, old)
+        } else {
+            let from = if age == n - 1 { std.f32.max(0.0, part + wiped - 1.0) } else { 0.0 }
+            trace_part(mut c, x, wide, y, amp * strength(now - age), beats.contains(now - age), from, 1.0, old)
+        }
+    }
+}
+
+/// The pen of the monitor: a bright drop at the end of the line.
+priv fn paint_pen(mut c: ui.canvas.Ctx, w: f32, y: f32, amp: f32, r: f32, secs: u64, beats: Vec<i64>, ms: i64) {
+    let now = ms / 1_000
+    let u = (ms % 1_000).to_f32() / 1_000.0
+    let at = y + (if beats.contains(now) { amp * strength(now) * height(u) } else { 0.0 })
+    c.arc(pt(w / secs.to_f32() * ((now % secs.to_i64()).to_f32() + u), at), r / 2.0, 0.0, TAU, stroke(r, ui.Color.mix_srgb(fresh(1.0), ink(), 0.35)))
+}
+
+/// Height of a heartbeat at `u`.
+pub fn height(u: f32) -> f32 {
+    for j in 0..BEAT_N - 1 {
+        if u <= BEAT_X[j + 1] { return BEAT_Y[j] + (BEAT_Y[j + 1] - BEAT_Y[j]) * (u - BEAT_X[j]) / (BEAT_X[j + 1] - BEAT_X[j]) }
+    }
+    0.0
+}
+
+// ---------------------------------------------------------------- page
+
+/// Seconds on one width of the page's monitors, and of the small one beside the notch.
+pub const SWEEP: u64 = 8
+pub const SWEEP_WING: u64 = 4
+
+/// One line per agent, taller when there are few.
+priv fn draw_pulse(s: State, w: f32, mut v: ui.View<Msg>) {
+    let list = agents(s)
+    if list.is_empty() { draw_no_pulse(s, w, mut v); return }
+    let n = if list.len() > 4 { 4u64 } else { list.len() }
+    let h = (body_h(s) - 20.0 - 2.0 * (n - 1).to_f32()) / n.to_f32()
+    v.col("pulse", ui.Box { w: .Fixed { pt: w }, gap: 2.0, pad: ui.Insets { left: 12.0, right: 12.0, top: s.geo.notch_h + 10.0 } }) { mut v =>
+        for k in 0..n { draw_life(s, list[k], w - 24.0, h, mut v) }
+    }
+}
+
+priv fn draw_life(s: State, i: u64, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let l = s.lives[i]
+    let tall = h > 34.0
+    let big = h > 90.0
+    let icon: f32 = if big { 40.0 } else if tall { 28.0 } else { 20.0 }
+    let words: f32 = if big { 176.0 } else { 150.0 }
+    let room = w - 16.0 - icon - words - 66.0 - 36.0
+    let row = v.style(ui.Style { hover_bg: .Some(surf(0.075)), radius: 12.0, squircle: true })
+    v.row_at("life", i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
+        v.on_click(Msg.Visit { n: i })
+        v.describe_click_label("Go to ${l.name}")
+        if l.path.is_empty() { symbol("ic", "network", icon * 0.72, ink_2(), mut v) } else { app_icon("ic", l.path, icon, mut v) }
+        v.col("who", ui.Box { w: .Fixed { pt: words }, gap: 1.0 }) { mut v =>
+            line("n", l.name, words, ink(), font(if big { 16.0 } else { 13.0 }, ui.FACE_SEMIBOLD), mut v)
+            if tall && !l.place.is_empty() { line("p", l.place, words, ink_2(), font(if big { 12.5 } else { 11.0 }), mut v) }
+        }
+        let y = h * (if tall { 0.62 } else { 0.66 })
+        let amp = h * (if big { 0.40 } else { 0.48 })
+        let thick: f32 = if big { 2.6 } else if tall { 2.0 } else { 1.7 }
+        v.stack("mon", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: h } }) { mut v =>
+            v.canvas("t", ui.Size { w: room, h }) { mut c, _ => paint_trace(mut c, room, y, amp, thick, SWEEP, l.beats, s.ms) }
+            if l.working { v.canvas("pen", ui.Size { w: room, h }) { mut c, _ => paint_pen(mut c, room, y, amp, thick + 1.6, SWEEP, l.beats, s.ms) } }
+        }
+        v.row("tm", ui.Box { w: .Fixed { pt: 66.0 }, justify: .End, align: .Center }) { mut v =>
+            if l.working { v.text("t", mmss(l.worked(s.ms)), cap_st(ink(), number(if big { 26.0 } else { 15.0 }), mut v)) }
+            else if l.unseen { v.text("t", "Waiting", cap_st(fresh(1.0), font(12.0, ui.FACE_SEMIBOLD), mut v)) }
+            else { v.text("t", "At rest", cap_st(ink_3(), font(12.0, ui.FACE_MEDIUM), mut v)) }
+        }
+    }
+}
+
+/// Nobody is there: a flat line and what would make it jump.
+priv fn draw_no_pulse(s: State, w: f32, mut v: ui.View<Msg>) {
+    let h = body_h(s)
+    v.col("flat", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { top: s.geo.notch_h } }) { mut v =>
+        v.canvas_static("l", ui.Size { w, h }) { mut c => c.line(pt(20.0, h - 34.0), pt(w - 20.0, h - 34.0), stroke(2.0, clot(1.0))) }
+    }
+    v.col("say", ui.Box { w: .Fixed { pt: w }, gap: 4.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 22.0 } }) { mut v =>
+        v.text("t", "No pulse", text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+        v.text("s", "Start Claude Code, Codex, OpenCode or another agent in a terminal and its heart beats here.", text_st(ink_2(), font(12.0), mut v))
+    }
+}

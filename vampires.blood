@@ -1,0 +1,160 @@
+/// Who is drinking the battery, and the nosebleed of a Mac that runs hot.
+namespace bloodynotch
+
+/// An app and the watts it and its helpers use right now.
+@derive(std.Json)
+pub struct Drinker {
+    pub pid: u64 = 0
+    pub app: str = ""
+    pub path: str = ""
+    pub watts: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Drain {
+    /// What the whole Mac draws, in watts, and what the battery still holds, in watt-hours. 0 when
+    /// the Mac does not say.
+    pub load: f64 = 0.0
+    pub charge: f64 = 0.0
+    /// The thirstiest first.
+    pub apps: Vec<Drinker> = []
+}
+
+/// Minutes the battery lasts at this pace, 0 when unknown.
+pub fn Drain.minutes(d: Drain) -> i64 { if d.load < 0.2 || d.charge <= 0.0 { 0 } else { (d.charge / d.load * 60.0).to_i64() } }
+
+/// Minutes won by an app that stops drinking `watts`.
+pub fn Drain.won(d: Drain, watts: f64) -> i64 {
+    let rest = d.load - watts
+    if d.minutes() == 0 || rest < 0.2 { 0 } else { (d.charge / rest * 60.0).to_i64() - d.minutes() }
+}
+
+/// "0.4 W", with a second decimal for sips.
+pub fn watts_text(w: f64) -> str {
+    let n = (w * (if w < 0.95 { 100.0 } else { 10.0 }) + 0.5).to_i64()
+    if w < 0.95 { "0.${two(n)}" } else { "${n / 10}.${n % 10}" }
+}
+
+/// Below this an app is not worth a stake.
+const SIP: f64 = 0.02
+
+const CELL_W: f32 = 92.0
+const CELLS_X: f32 = 254.0
+/// Where the drops hang from and where they land, below the notch.
+const VEIN_Y: f32 = 7.0
+const MOUTH_Y: f32 = 42.0
+
+/// The battery bleeds into the apps: the thicker the drip, the more they drink.
+priv fn draw_vampires(s: State, w: f32, mut v: ui.View<Msg>) {
+    let nh = s.geo.notch_h
+    let n = if s.drain.apps.len() > 4 { 4u64 } else { s.drain.apps.len() }
+    v.col("said", ui.Box { w: .Fixed { pt: w }, gap: 0.0, pad: ui.Insets { left: 20.0, top: nh + 14.0 } }) { mut v => draw_thirst(s, 218.0, mut v) }
+    if n == 0 { return }
+    let most = s.drain.apps[0].watts.to_f32()
+    v.col("veins", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: CELLS_X, top: nh } }) { mut v =>
+        v.canvas("v", ui.Size { w: CELL_W * 4.0, h: MOUTH_Y + 10.0 }) { mut c, _ =>
+            let last = CELL_W * ((n - 1).to_f32() + 0.5)
+            c.line(pt(CELL_W * 0.5, VEIN_Y), pt(std.f32.max(last, CELL_W * 2.9), VEIN_Y), stroke(3.0, blood(1.0)))
+            // It comes from the battery in the header.
+            c.line(pt(CELL_W * 2.9, -6.0), pt(CELL_W * 2.9, VEIN_Y), stroke(3.0, blood(1.0)))
+            for i in 0..n {
+                let part = std.f32.sqrt(s.drain.apps[i].watts.to_f32() / std.f32.max(most, 0.001))
+                paint_sip(mut c, CELL_W * (i.to_f32() + 0.5), VEIN_Y, MOUTH_Y, 1.6 + 5.4 * part, 0.35 + 0.65 * part, s.t, i.to_f32() * 0.37)
+            }
+        }
+    }
+    v.row("cells", ui.Box { w: .Fixed { pt: w }, align: .Start, pad: ui.Insets { left: CELLS_X, top: nh + MOUTH_Y - 4.0 } }) { mut v =>
+        for i in 0..n { draw_drinker(s, i, mut v) }
+    }
+}
+
+/// A drip from `y0` to `y1` with drops running down it, faster for the thirsty.
+priv fn paint_sip(mut c: ui.canvas.Ctx, x: f32, y0: f32, y1: f32, wide: f32, pace: f32, t: f32, shift: f32) {
+    c.line(pt(x, y0), pt(x, y1), stroke(wide * 0.62, blood(1.0)))
+    for k in 0..3u64 {
+        let u = std.f32.rem_euclid(t * pace + shift + k.to_f32() / 3.0, 1.0)
+        let y = y0 + (y1 - y0) * u * (0.55 + 0.45 * u)
+        c.line(pt(x, y - wide * 0.5), pt(x, y + wide * 0.35), stroke(wide * 1.18, blood(1.0)))
+    }
+}
+
+priv fn draw_drinker(s: State, i: u64, mut v: ui.View<Msg>) {
+    let d = s.drain.apps[i]
+    let hot = v.hover_within(v.id_at("cell", i))
+    v.col_at("cell", i, ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 104.0 }, gap: 6.0, align: .Center }) { mut v =>
+        v.on_click(Msg.Stake { pid: d.pid })
+        v.describe_click_label("Quit ${d.app}")
+        app_icon("ic", d.path, 42.0, mut v)
+        line("n", d.app, CELL_W - 8.0, if hot { ink() } else { ink_2() }, font(11.0, ui.FACE_MEDIUM), mut v)
+        v.stack("low", ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+            if hot { pill("st", "", "Stake it", .Red, Msg.Stake { pid: d.pid }, mut v) }
+            else {
+                v.row("w", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, gap: 3.0, align: .Center }) { mut v =>
+                    v.text("n", watts_text(d.watts), cap_st(ink(), number(15.0), mut v))
+                    v.text("u", "W", cap_st(ink_2(), font(11.0, ui.FACE_MEDIUM), mut v))
+                }
+            }
+        }
+    }
+}
+
+/// The same in words: who, how much, and what a stake would be worth.
+priv fn draw_thirst(s: State, w: f32, mut v: ui.View<Msg>) {
+    let d = s.drain
+    let left = d.minutes()
+    if d.apps.is_empty() {
+        v.text("t", if s.drain_seen { "Nobody is thirsty" } else { "Listening for gulps" }, text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+        v.spacer("g", .Fill, .Fixed { pt: 4.0 })
+        v.text_box("s", if s.drain_seen { "No app is drinking worth a stake right now." } else { "Give it a second." }, .Fixed { pt: w }, .Hug, text_st(ink_2(), font(12.0), mut v))
+        return
+    }
+    let top = d.apps[0]
+    line("t", "${top.app} drinks the most", w, ink(), font(14.5, ui.FACE_SEMIBOLD), mut v)
+    v.spacer("g0", .Fill, .Fixed { pt: 3.0 })
+    let won = d.won(top.watts)
+    let why = if !s.power.present { "Hover an app to drive a stake through it." }
+        else if s.power.plugged { "You are on the charger, so let them drink." }
+        else if won > 1 { "A stake through it buys you ${span(won * 60)}." }
+        else { "Even so, it only sips." }
+    v.text_box("s", why, .Fixed { pt: w }, .Hug, text_st(ink_2(), font(12.0), mut v))
+    v.spacer("g1", .Fill, .Fixed { pt: 16.0 })
+    v.row("big", ui.Box { w: .Hug, gap: 8.0, align: .End }) { mut v =>
+        if !s.power.plugged && left > 0 {
+            v.text("n", "${left / 60}:${two(left % 60)}", cap_st(ink(), number(34.0), mut v))
+            v.text("l", "left at this pace", cap_st(ink_2(), font(12.0), mut v))
+        } else if d.load > 0.2 {
+            v.text("n", watts_text(d.load), cap_st(ink(), number(34.0), mut v))
+            v.text("l", "watts in all", cap_st(ink_2(), font(12.0), mut v))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- nosebleed
+
+/// The Mac calls itself hot from here on: 2 is serious, 3 critical.
+const HOT: u64 = 2
+/// Length of one drop's life and of the wait for the next, in milliseconds.
+const DROP_MS: i64 = 1_900
+const DRY_MS: i64 = 1_700
+
+pub fn bleeding(s: State) -> bool { s.settings.bleed && s.heat >= HOT && s.phase is .Idle }
+
+/// Milliseconds into the current drop, or -1 between two.
+pub fn drop_at(s: State) -> i64 {
+    if !bleeding(s) { return -1 }
+    let at = s.ms % (DROP_MS + (if s.heat > HOT { 250 } else { DRY_MS }))
+    if at < DROP_MS { at } else { -1 }
+}
+
+/// A drop gathers under the notch, lets go, and falls.
+priv fn paint_nosebleed(mut c: ui.canvas.Ctx, x: f32, h: f32, at: i64) {
+    let u = at.to_f32() / DROP_MS.to_f32()
+    let grow = ui.clamp01(u / 0.55)
+    let fall = ui.clamp01((u - 0.55) / 0.45)
+    let hang = grow * (1.0 - ui.clamp01(fall * 4.0))
+    // The thread it hangs from, drying up once the drop has gone.
+    c.line(pt(x, -4.0), pt(x, 1.0 + 9.0 * hang), stroke(1.6 + 2.6 * hang, blood(1.0)))
+    let top = 2.0 + 7.0 * grow + (h - 24.0) * fall * fall
+    let side = 5.0 + 8.0 * grow
+    paint_drop(mut c, x, top, side, 1.0, blood(1.0 - ui.clamp01((fall - 0.72) / 0.28)), blood(0.0))
+}

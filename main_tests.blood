@@ -39,7 +39,7 @@ priv layer CalmMac: Mac {
     }
     fn snapshot(_wid: u64, _path: [u8], _w: f32, _h: f32) {}
     fn forget_snapshot(_wid: u64) {}
-    fn play(_wid: u64, _mesh: [f32], _cols: u64, _rows: u64, _frames: u64, _seconds: f32, _backwards: u64) -> u64 { 1 }
+    fn play(_wid: u64, _mesh: [f32], _cols: u64, _rows: u64, _frames: u64, _seconds: f32, _wait: f32, _backwards: u64) -> u64 { 1 }
     fn uncover() {}
     fn lift(_wid: u64) {}
     fn media(_cmd: u64) {}
@@ -47,6 +47,7 @@ priv layer CalmMac: Mac {
     fn login_at_start(_on: u64) -> u64 { 1 }
     fn login_wanted() -> u64 { 0 }
     fn send(_cmd: [u8], _arg: [u8]) -> u64 { 1 }
+    fn life_behind(_pid: u64, mut out: [u8]) -> u64 { fill_text(mut out, "{\"id\":\"ttys003\",\"name\":\"claude\"}") }
     fn picture(_id: u64, mut _out: [u8]) -> u64 { 0 }
     fn resource(_name: [u8], mut _out: [u8]) -> u64 { 0 }
 }
@@ -63,11 +64,18 @@ priv fn swallowed() -> State needs { Mac, std.sys.Fs } {
     s
 }
 
+/// The pictures of all three windows arrive, in any order.
+priv fn all_shot(mut s: State) needs { Mac, std.sys.Fs } {
+    event(mut s, "shot:9")
+    event(mut s, "shot:7")
+    event(mut s, "shot:8")
+}
+
 /// Runs swallow-all the same way.
 priv fn crunched(minutes: i64) -> State needs { Mac, std.sys.Fs } {
     let s = rested()
     begin_all(mut s, minutes)
-    event(mut s, "shot:7")
+    all_shot(mut s)
     event(mut s, "cover")
     event(mut s, "played")
     s
@@ -126,7 +134,7 @@ test "a returning window stays on the list until it is back in place" {
 test "choosing an app waits for exactly that app" {
     provide { CalmMac, std.sys.MemFs } {
         let s = swallowed()
-        event(mut s, "digit:6")
+        event(mut s, "digit:8")
         assert s.phase is .PickingApp
         event(mut s, "digit:4")
         assert s.phase is .PickingApp
@@ -161,8 +169,13 @@ test "swallow-all puts every window in one batch and asks once" {
     provide { CalmMac, std.sys.MemFs } {
         let s = rested()
         begin_all(mut s, 0)
-        assert s.phase is .Shooting && s.pending.len() == 2
+        assert s.phase is .Shooting && s.pending.len() == 2 && s.acts.len() == 3
+        // Nothing moves before every picture is there, and one picture counts once.
         event(mut s, "shot:7")
+        event(mut s, "shot:7")
+        event(mut s, "shot:8")
+        assert s.phase is .Shooting
+        event(mut s, "shot:9")
         assert s.phase is .Swallowing
         event(mut s, "cover")
         assert s.items.len() == 3 && load("/items.json").len() == 3
@@ -354,12 +367,15 @@ test "swipes open, turn pages, stop at the ends and close" {
         event(mut s, "swipe:left")
         assert s.page is .Pool
         event(mut s, "swipe:left")
-        event(mut s, "swipe:left")
         assert s.page is .Shelf
+        event(mut s, "swipe:left")
+        event(mut s, "swipe:left")
+        assert s.page is .Pulse
         event(mut s, "swipe:up")
         assert s.phase is .Idle
-        // Without a shelf the pool is the last page.
+        // Without a shelf and without agents the pool is the last page.
         flip(mut s, 4)
+        flip(mut s, 9)
         assert s.page is .Now
         event(mut s, "swipe:down")
         event(mut s, "swipe:left")
@@ -475,7 +491,7 @@ test "the camera runs only while its picture is on screen" {
         let s = rested()
         event(mut s, "swipe:down")
         s.side = .Mirror
-        sync_mirror(mut s)
+        sync_page(mut s)
         assert s.mirror_on
         event(mut s, "swipe:left")
         assert !s.mirror_on
@@ -514,10 +530,186 @@ test "a new user gets an empty folder" {
     }
 }
 
+test "a window waits for its agent and comes back when it stops" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        s.ms = 1_000_000_000
+        event(mut s, "digit:7")
+        assert s.phase is .Idle && s.items[0].wait_life == "ttys003" && s.items[0].wait_app == "Claude Code"
+        for k in 0..20i64 { say(mut s, 1_000_000_000 + k * 1_000, true) }
+        assert s.queue.is_empty() && beating(s) == 1 && wing(s) is .Pulse
+        for k in 20..26i64 { say(mut s, 1_000_000_000 + k * 1_000, false) }
+        assert s.queue.len() == 1 && beating(s) == 0
+        next_return(mut s)
+        event(mut s, "played")
+        assert s.items.is_empty()
+    }
+}
+
+/// One look at Claude Code in ttys003, which has or has not drawn something in the last second.
+priv fn say(mut s: State, ms: i64, draws: bool) needs { Mac, std.sys.Fs } {
+    s.ms = ms
+    s.now.secs = ms / 1_000
+    let wrote = if draws { ms } else { 1_000_019_000 }
+    event(mut s, "pulse:[{\"id\":\"ttys003\",\"name\":\"claude\",\"cwd\":\"/w/site\",\"pid\":77,\"wrote\":${wrote}}]")
+}
+
+test "a flat line waits until somebody looks" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        for k in 0..20i64 { say(mut s, 1_000_000_000 + k * 1_000, true) }
+        for k in 20..26i64 { say(mut s, 1_000_000_000 + k * 1_000, false) }
+        assert flatlined(s) == 1 && wing(s) is .Flat && s.peek_text == "Claude Code is waiting" && s.peek_sub == "site"
+        event(mut s, "enter")
+        assert s.page is .Pulse
+        event(mut s, "leave")
+        assert flatlined(s) == 0 && wing(s) is .None
+    }
+}
+
+test "an agent you are looking at says nothing, and going there counts as looking" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "front:77")
+        for k in 0..20i64 { say(mut s, 1_000_000_000 + k * 1_000, true) }
+        for k in 20..26i64 { say(mut s, 1_000_000_000 + k * 1_000, false) }
+        assert flatlined(s) == 0 && !peeking(s)
+        let t = rested()
+        for k in 0..20i64 { say(mut t, 1_000_000_000 + k * 1_000, true) }
+        for k in 20..26i64 { say(mut t, 1_000_000_000 + k * 1_000, false) }
+        assert flatlined(t) == 1
+        event(mut t, "front:77")
+        assert flatlined(t) == 0
+    }
+}
+
+test "a window does not wait for work that never comes" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        s.ms = 5_000_000
+        event(mut s, "digit:7")
+        assert !at_rest(s, s.items[0])
+        s.ms += NOTHING_CAME + 1
+        assert at_rest(s, s.items[0])
+    }
+}
+
+test "tilting pours everything, lifting brings it back" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.settings.tilt = true
+        s.ms = 1_000_000
+        event(mut s, "lid:110")
+        event(mut s, "lidstill:110")
+        s.ms += 5_000
+        event(mut s, "lid:100")
+        assert s.lid.lean() > 0.4 && shape_size(s).h > s.geo.notch_h
+        s.ms += 200
+        event(mut s, "lid:90")
+        s.ms += 240
+        event(mut s, "lidstill:90")
+        assert s.phase is .Shooting && s.lid.poured
+        all_shot(mut s)
+        event(mut s, "cover")
+        assert s.items.len() == 3 && s.items[2].tilt
+        // No questions: the lid will say when.
+        event(mut s, "played")
+        assert s.phase is .Idle
+        event(mut s, "lid:95")
+        assert s.phase is .Idle
+        event(mut s, "lid:103")
+        assert s.phase is .Spitting && !s.lid.poured
+        event(mut s, "played")
+        assert s.items.is_empty() && s.phase is .Idle
+    }
+}
+
+test "a lid lifted during the fall is not forgotten" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.settings.tilt = true
+        s.ms = 1_000_000
+        event(mut s, "lid:110")
+        event(mut s, "lid:90")
+        event(mut s, "lidstill:90")
+        all_shot(mut s)
+        event(mut s, "cover")
+        event(mut s, "lid:110")
+        assert s.phase is .Swallowing && s.queue.len() == 3
+        event(mut s, "played")
+        assert s.phase is .Spitting
+        event(mut s, "played")
+        assert s.items.is_empty()
+    }
+}
+
+test "without the setting the lid only rehearses" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        enter(mut s, .Onboarding)
+        s.step = 2
+        event(mut s, "lid:110")
+        event(mut s, "lid:90")
+        event(mut s, "lidstill:90")
+        assert s.lid.poured && s.phase is .Onboarding && s.items.is_empty()
+        event(mut s, "lid:108")
+        assert !s.lid.poured
+    }
+}
+
+test "a ransomed window stays until the reminder is ticked off" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = swallowed()
+        event(mut s, "digit:9")
+        assert s.phase is .PickingTask && s.tasks_access == 9
+        event(mut s, "digit:1")
+        assert s.phase is .PickingTask
+        event(mut s, "tasks:{\"access\":1,\"plans\":[{\"id\":\"r1\",\"title\":\"Send the invoice\",\"todo\":true}]}")
+        event(mut s, "digit:1")
+        assert s.phase is .Idle && s.items[0].wait_task == "r1" && s.items[0].wait_app == "Send the invoice"
+        event(mut s, "paid:other")
+        assert s.queue.is_empty()
+        event(mut s, "paid:r1")
+        assert s.queue.len() == 1
+    }
+}
+
+test "the thirsty are listed, the rest is left in peace" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "enter")
+        s.page = .Vampires
+        sync_page(mut s)
+        assert s.drain_on && !s.drain_seen
+        event(mut s, "drain:{\"load\":10.0,\"charge\":50.0,\"apps\":[{\"pid\":5,\"app\":\"Chrome\",\"watts\":2.0},{\"pid\":6,\"app\":\"Notes\",\"watts\":0.001}]}")
+        assert s.drain.apps.len() == 1 && s.drain.minutes() == 300 && s.drain.won(2.0) == 75
+        // Swiping leads back to the pages; the vampires stop when nobody looks.
+        event(mut s, "swipe:right")
+        assert s.page is .Pulse && !s.drain_on
+    }
+}
+
+test "a hot Mac bleeds, unless it is told not to" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "heat:1")
+        assert !bleeding(s) && !peeking(s)
+        event(mut s, "heat:2")
+        assert bleeding(s) && peeking(s)
+        flip(mut s, 12)
+        assert !bleeding(s)
+    }
+}
+
+test "watts read like watts" {
+    assert watts_text(0.04) == "0.04" && watts_text(0.9) == "0.90" && watts_text(2.31) == "2.3" && watts_text(11.44) == "11.4"
+}
+
 test "every shape fits in its window" {
     let s = rested()
     let stage = stage_size(s.geo)
-    let phases: Vec<Phase> = [.Idle, .Swallowing, .Open, .Settings, .Onboarding, .Picking, .PickingApp, .Notice]
+    let phases: Vec<Phase> = [.Idle, .Swallowing, .Open, .Settings, .Onboarding, .Picking, .PickingApp, .PickingTask, .Notice]
     for i in 0..phases.len() {
         s.phase = phases[i]
         let z = shape_size(s)

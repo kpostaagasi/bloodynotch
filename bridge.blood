@@ -22,9 +22,11 @@ pub service Mac {
     fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64
     fn reopen(path: [u8], link: [u8])
     fn recent_apps(mut out: [u8]) -> u64
+    /// Answers `shot:<wid>` once a picture of the window is there; one that is still kept is used again.
     fn snapshot(wid: u64, path: [u8], w: f32, h: f32)
     fn forget_snapshot(wid: u64)
-    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64
+    /// Adds a window to the animation that starts with the next frame, `wait` seconds after its beginning.
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, wait: f32, backwards: u64) -> u64
     fn uncover()
     /// Opens a minimized window out of sight, ahead of `bring_back`.
     fn lift(wid: u64)
@@ -33,8 +35,11 @@ pub service Mac {
     fn login_at_start(on: u64) -> u64
     fn login_wanted() -> u64
     /// Everything with a name and one argument: "seek", "volume", "output", "open", "thumb", "carry",
-    /// "forget", "airdrop", "awake", "mirror", "askday", "done", and "run" with the parts to keep running.
+    /// "forget", "airdrop", "awake", "mirror", "askday", "done", "go", "names", "watch", "front", "quit",
+    /// "drain", "tone", "tasks", "ransom", and "run" with the parts to keep running.
     fn send(cmd: [u8], arg: [u8]) -> u64
+    /// The terminal or app behind a window of process `pid`, as one `Vital`.
+    fn life_behind(pid: u64, mut out: [u8]) -> u64
     /// Pixels of a picture the bridge announced: 0 for the cover, a file's number for its preview.
     fn picture(id: u64, mut out: [u8]) -> u64
     /// Path of a file inside the app.
@@ -64,7 +69,7 @@ pub extern service Bridge {
     fn recent_apps(mut out: [u8]) -> u64 = "nt_recent_apps"
     fn snapshot(wid: u64, path: [u8], w: f32, h: f32) = "nt_snapshot"
     fn forget_snapshot(wid: u64) = "nt_forget_snapshot"
-    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 = "nt_play"
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, wait: f32, backwards: u64) -> u64 = "nt_play"
     fn uncover() = "nt_uncover"
     fn lift(wid: u64) = "nt_lift"
     fn media(cmd: u64) = "nt_media"
@@ -72,6 +77,7 @@ pub extern service Bridge {
     fn login_at_start(on: u64) -> u64 = "nt_login_at_start"
     fn login_wanted() -> u64 = "nt_login_wanted"
     fn send(cmd: [u8], arg: [u8]) -> u64 = "nt_send"
+    fn life_behind(pid: u64, mut out: [u8]) -> u64 = "nt_life_behind"
     fn picture(id: u64, mut out: [u8]) -> u64 = "nt_picture"
     fn resource(name: [u8], mut out: [u8]) -> u64 = "nt_resource"
 }
@@ -98,7 +104,7 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn recent_apps(mut out: [u8]) -> u64 { Bridge.recent_apps(mut out) }
     fn snapshot(wid: u64, path: [u8], w: f32, h: f32) { Bridge.snapshot(wid, path, w, h) }
     fn forget_snapshot(wid: u64) { Bridge.forget_snapshot(wid) }
-    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, backwards: u64) -> u64 { Bridge.play(wid, mesh, cols, rows, frames, seconds, backwards) }
+    fn play(wid: u64, mesh: [f32], cols: u64, rows: u64, frames: u64, seconds: f32, wait: f32, backwards: u64) -> u64 { Bridge.play(wid, mesh, cols, rows, frames, seconds, wait, backwards) }
     fn uncover() { Bridge.uncover() }
     fn lift(wid: u64) { Bridge.lift(wid) }
     fn media(cmd: u64) { Bridge.media(cmd) }
@@ -106,6 +112,7 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn login_at_start(on: u64) -> u64 { Bridge.login_at_start(on) }
     fn login_wanted() -> u64 { Bridge.login_wanted() }
     fn send(cmd: [u8], arg: [u8]) -> u64 { Bridge.send(cmd, arg) }
+    fn life_behind(pid: u64, mut out: [u8]) -> u64 { Bridge.life_behind(pid, mut out) }
     fn picture(id: u64, mut out: [u8]) -> u64 { Bridge.picture(id, mut out) }
     fn resource(name: [u8], mut out: [u8]) -> u64 { Bridge.resource(name, mut out) }
 }
@@ -127,6 +134,7 @@ priv fn text_from(fill: |mut [u8]| -> u64) -> str {
 pub fn next_event() -> str needs { Mac } { text_from { mut d => Mac.next_event(mut d) } }
 pub fn focused_window() -> str needs { Mac } { text_from { mut d => Mac.focused_window(mut d) } }
 pub fn all_windows() -> str needs { Mac } { text_from { mut d => Mac.all_windows(mut d) } }
+pub fn life_behind(pid: u64) -> str needs { Mac } { text_from { mut d => Mac.life_behind(pid, mut d) } }
 pub fn recent_apps() -> str needs { Mac } { text_from { mut d => Mac.recent_apps(mut d) } }
 pub fn resource(name: str) -> str needs { Mac } { text_from { mut d => Mac.resource(name, mut d) } }
 

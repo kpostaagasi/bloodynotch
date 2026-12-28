@@ -25,14 +25,24 @@ pub struct App {
     pub path: str
 }
 
-/// A swallowed window. With `at` 0 and no `wait_bundle` it stays until it is clicked.
+/// A swallowed window. With `at` 0 and nothing to wait for it stays until it is clicked.
 @derive(std.Json)
 pub struct Item {
     pub win: Win
     /// Unix seconds.
     pub at: i64 = 0
+    /// The app that has to open first.
     pub wait_bundle: str = ""
+    /// What it waits for, in words: an app, an agent or a reminder.
     pub wait_app: str = ""
+    /// The terminal or app that has to come to rest first (a `Vital.id`), and since when we wait, in
+    /// Unix milliseconds.
+    pub wait_life: str = ""
+    pub asked: i64 = 0
+    /// The reminder that has to be ticked off first.
+    pub wait_task: str = ""
+    /// It went in with the lid and comes back with it.
+    pub tilt: bool = false
     /// Windows swallowed together share a batch and return together. 0 for a single window.
     pub batch: u64 = 0
     /// Part of a focus session: the ears count the time down.
@@ -95,15 +105,19 @@ pub fn choices(now: Now) -> Vec<Choice> {
     [
         Choice { label: "In 20 minutes", at: now.secs + 1_200 },
         Choice { label: "In an hour", at: now.secs + 3_600 },
+        Choice { label: "In 3 hours", at: now.secs + 10_800 },
         Choice { label: if late { "Tomorrow evening" } else { "This evening" }, at: utc(if late { today + 1 } else { today }, EVENING, now) },
         Choice { label: if night { "This morning" } else { "Tomorrow morning" }, at: utc(if night { today } else { today + 1 }, MORNING, now) },
         // On a Sunday, Monday morning is already offered as tomorrow.
-        if monday == today + 1 { Choice { label: "In 3 hours", at: now.secs + 10_800 } } else { Choice { label: "Monday morning", at: utc(monday, MORNING, now) } },
+        if monday == today + 1 && !night { Choice { label: "Saturday morning", at: utc(monday + 5, MORNING, now) } } else { Choice { label: "Monday morning", at: utc(monday, MORNING, now) } },
     ]
 }
 
-/// "tomorrow 09:00", "when Excel opens" or "when you call it".
+/// "tomorrow 09:00", "when Excel opens", "when Claude Code is done" or "when you call it".
 pub fn Item.when(it: Item, now: Now) -> str {
+    if it.tilt { return "when you lift the lid" }
+    if !it.wait_task.is_empty() { return "once “${short(it.wait_app, 26)}” is ticked off" }
+    if !it.wait_life.is_empty() { return "when ${if it.wait_app.is_empty() { "it" } else { it.wait_app }} is done" }
     if !it.wait_bundle.is_empty() { return "when ${it.wait_app} opens" }
     if it.at == 0 { return "when you call it" }
     let day = day_of(it.at, now)

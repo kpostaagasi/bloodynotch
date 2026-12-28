@@ -31,6 +31,10 @@ void sound_set_output(uint32_t device);
 void day_run(BOOL events, BOOL reminders);
 void day_ask(BOOL reminders);
 void day_done(NSString *identifier);
+/// Answers `tasks:` with the open reminders, asking for access first when nobody has yet.
+void day_tasks(void);
+/// Sends `paid:<id>` once one of these reminders is ticked off, on whichever device.
+void day_ransom(NSArray<NSString *> *identifiers);
 
 void shelf_run(BOOL on);
 void shelf_thumb(uint64_t number, NSString *path);
@@ -40,3 +44,22 @@ void shelf_airdrop(NSArray<NSString *> *paths);
 
 /// Shows the camera in `frame` (screen coordinates), or stops it when `frame` is empty.
 void mirror_show(NSRect frame);
+
+/// Agents, programs that show another screen, and bundle ids of agent apps: three lists, "a,b|c,d|e".
+void pulse_names(NSString *lists);
+/// Reports what goes on in the terminals as `pulse:`.
+void pulse_run(BOOL on);
+/// Terminals and apps to report on even when no agent lives there.
+void pulse_watch(NSArray<NSString *> *idents);
+NSDictionary *pulse_behind(pid_t pid);
+
+/// Sends `lid:<degrees>` while the lid moves and `lidstill:<degrees>` once it has stopped.
+void lid_run(BOOL on);
+
+/// Sends `drain:` with the apps that use the most energy.
+void drain_run(BOOL on);
+/// Asks an app to quit; it may still want to save something first.
+void drain_stake(pid_t pid);
+/// Sends `heat:<0 to 3>` whenever the Mac's idea of its own temperature changes.
+void heat_watch(void);
+void flat_tone(void);

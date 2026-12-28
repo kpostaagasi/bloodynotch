@@ -51,6 +51,33 @@ priv fn demo_apps() -> Vec<App> {
     ]
 }
 
+/// An agent whose screen moved from `from` to `to` seconds ago.
+priv fn demo_life(name: str, place: str, path: str, from: i64, to: i64) -> Life {
+    let l = Life { id: name.clone(), name: name.clone(), place: place.clone(), path: path.clone(), pid: 1, agent: true, working: to == 0, unseen: to > 0 && to < 60, since: (DEMO_NOW - from) * 1_000, last: (DEMO_NOW - to) * 1_000 }
+    for k in 0..MEMORY {
+        let ago = MEMORY - 1 - k
+        // Now and then even a busy agent holds its breath.
+        if ago >= to && ago <= from && (ago * 5 + from) % 7 != 0 { l.beats.push(DEMO_NOW - ago) }
+    }
+    l
+}
+
+priv fn demo_lives() -> Vec<Life> {
+    let terminal = "/System/Applications/Utilities/Terminal.app"
+    [demo_life("Claude Code", "bloodynotch", terminal, 252, 0), demo_life("Codex", "website", terminal, 611, 4), demo_life("OpenCode", "api on studio", "", 47, 0)]
+}
+
+priv fn demo_drain() -> Drain {
+    Drain { load: 11.4, charge: 52.0, apps: [
+        Drinker { pid: 1, app: "Music", path: "/System/Applications/Music.app", watts: 2.31 }, Drinker { pid: 2, app: "Safari", path: "/Applications/Safari.app", watts: 1.12 },
+        Drinker { pid: 3, app: "Photos", path: "/System/Applications/Photos.app", watts: 0.48 }, Drinker { pid: 4, app: "Mail", path: "/System/Applications/Mail.app", watts: 0.09 },
+    ] }
+}
+
+priv fn demo_tasks() -> Vec<Plan> {
+    [Plan { id: "a", title: "Send the invoice" }, Plan { id: "b", title: "Call the dentist" }, Plan { id: "c", title: "Read chapter four" }, Plan { id: "d", title: "Water the plants" }, Plan { id: "e", title: "Book the train to Ankara" }]
+}
+
 /// The state behind each picture.
 priv fn scene(name: str) -> State {
     let s = demo()
@@ -61,30 +88,41 @@ priv fn scene(name: str) -> State {
         else if name == "wing_focus" { s.items = demo_items(); s.items[0].focus = true; s.items[0].at = s.now.secs + 1_071 }
         else if name == "wing_held" { s.items = demo_items() }
         else if name == "wing_soon" { s.day = demo_day(DEMO_NOW - 300) }
+        else if name == "wing_pulse" { s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 0)]; s.ms += 640 }
+        else if name == "wing_pulses" { s.lives = demo_lives(); s.lives[1].unseen = false; s.track = demo_track(); s.ms += 640 }
+        else if name == "wing_flat" { s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 20)] }
+        else if name == "wing_bleed" { s.heat = 2; s.ms = s.ms - s.ms % (DROP_MS + DRY_MS) + 1_250 }
+        else if name == "wing_mouth" { s.settings.tilt = true; s.lid = Lid { angle: 98.0, rest: 110.0 } }
         else if name == "peek" { s.track = demo_track(); peek(mut s, "", s.track.title, s.track.artist); s.peek_until += 9_000 }
         else { peek(mut s, "airpodspro", "AirPods Pro", "connected"); s.peek_until += 9_000 }
         return s
     }
     if name.starts_with("set") {
         s.phase = .Settings
-        s.stab = if name == "set0" { 0 } else if name == "set1" { 1 } else if name == "set2" { 2 } else if name == "set3" { 3 } else { 4 }
+        s.stab = std.num.parse_u64(name[3..]) ?? 0
+        s.lid.angle = 109.0
         s.settings.ignore = [Ignored { bundle: "a", app: "Terminal", path: "/System/Applications/Utilities/Terminal.app" }, Ignored { bundle: "b", app: "Freeform", path: "/System/Applications/Freeform.app" }]
         return s
     }
     if name.starts_with("hello") {
         s.phase = .Onboarding
-        s.step = if name == "hello0" { 0 } else if name == "hello1" { 1 } else { 2 }
+        s.step = std.num.parse_u64(name[5..]) ?? 0
+        s.lid = Lid { angle: 109.0, rest: 109.0 }
         return s
     }
     if name.starts_with("notice") {
         s.phase = .Notice
-        s.notice = if name == "notice_access" { .Access } else { .FullScreen }
+        s.notice = if name == "notice_access" { .Access } else if name == "notice_ransom" { .Ransom } else { .FullScreen }
+        s.cur = demo_items()[1].clone()
+        s.cur.wait_app = "Send the invoice"
         return s
     }
-    if name == "times" || name == "apps" {
-        s.phase = if name == "times" { .Picking } else { .PickingApp }
+    if name == "times" || name == "apps" || name == "tasks" {
+        s.phase = if name == "times" { .Picking } else if name == "tasks" { .PickingTask } else { .PickingApp }
         s.cur = demo_items()[1].clone()
+        s.cur_life = Vital { id: "ttys003", name: "claude" }
         s.apps = demo_apps()
+        s.tasks = demo_tasks()
         return s
     }
     if name == "lip" { s.phase = .Swallowing; return s }
@@ -96,6 +134,24 @@ priv fn scene(name: str) -> State {
     else if name == "pool" { s.page = .Pool; s.items = demo_items() }
     else if name == "pool_empty" { s.page = .Pool }
     else if name == "pool_focus" { s.page = .Pool; s.items = demo_items(); for i in 0..4u64 { s.items[i].focus = true; s.items[i].at = s.now.secs + 1_071 } }
+    else if name == "pool_waits" {
+        s.page = .Pool
+        s.items = demo_items()
+        s.items[1].at = 0
+        s.items[1].wait_life = "ttys003"
+        s.items[1].win.app = "Terminal"
+        s.items[1].win.path = "/System/Applications/Utilities/Terminal.app"
+        s.items[2].at = 0
+        s.items[2].wait_task = "a"
+        s.items[2].wait_app = "Send the invoice"
+    }
+    else if name == "pulse" { s.page = .Pulse; s.lives = demo_lives(); s.ms += 640 }
+    else if name == "pulse_one" { s.page = .Pulse; s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 0)]; s.ms += 640 }
+    else if name == "pulse_two" { s.page = .Pulse; s.lives = [demo_lives()[0].clone(), demo_lives()[1].clone()]; s.ms += 640 }
+    else if name == "pulse_empty" { s.page = .Pulse }
+    else if name == "vampires" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true }
+    else if name == "vampires_ac" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true; s.power.plugged = true; s.power.charging = true }
+    else if name == "vampires_none" { s.page = .Vampires; s.drain_seen = true }
     else if name == "shelf" { s.page = .Shelf; s.shelf = demo_files() }
     else if name == "shelf_empty" { s.page = .Shelf }
     else if name == "shelf_drop" { s.page = .Shelf; s.dragging = true; s.over = true }
@@ -161,9 +217,11 @@ priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
 /// Draws every scene into `out`. Returns 0 when each picture was written.
 pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
     let names: Vec<str> = [
-        "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "shelf", "shelf_empty", "shelf_drop",
-        "set0", "set1", "set2", "set3", "set4", "times", "apps", "notice_access", "notice_plain", "hello0", "hello1", "hello2", "lip",
-        "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon", "peek", "peek_device",
+        "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop",
+        "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_ac", "vampires_none",
+        "set0", "set1", "set2", "set3", "set4", "set5", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
+        "hello0", "hello1", "hello2", "hello3", "lip", "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon",
+        "wing_pulse", "wing_pulses", "wing_flat", "wing_bleed", "wing_mouth", "peek", "peek_device",
     ]
     let bad: u8 = 0
     for i in 0..names.len() { if !shoot(names[i], out) { bad = 1 } }

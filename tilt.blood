@@ -1,0 +1,59 @@
+/// Tilt to pour: lower the lid a little, quickly, and every window runs into the notch. Lift it and
+/// they come back. Moving the screen slowly, or closing the lid, does nothing.
+namespace bloodynotch
+
+/// Degrees below its place at which the lid pours.
+const TIP: f32 = 16.0
+/// Degrees below its place at which the windows come back.
+const BACK: f32 = 8.0
+/// Below this the lid is being closed.
+const FLOOR: f32 = 40.0
+/// The whole dip takes no longer than this, in milliseconds.
+const QUICK: i64 = 1_600
+
+@derive(Copy)
+pub struct Lid {
+    /// Degrees between the keyboard and the screen; below 0 while no sensor has spoken.
+    pub angle: f32 = -1.0
+    /// Where the lid stands when nobody moves it.
+    pub rest: f32 = 0.0
+    /// When it left that place, in Unix milliseconds; 0 while it is there.
+    pub left: i64 = 0
+    /// The windows are in the notch because of the lid.
+    pub poured: bool = false
+}
+
+@derive(Copy, Eq, std.Show)
+pub enum Tilt { None, Pour, Lift }
+
+/// The lid is on the move and has reached `angle`.
+pub fn Lid.move_to(mut l: Lid, angle: f32, ms: i64) -> Tilt {
+    let first = l.angle < 0.0
+    l.angle = angle
+    if first || (!l.poured && angle > l.rest) { l.rest = angle }
+    if angle >= l.rest - 3.0 { l.left = 0 } else if l.left == 0 { l.left = ms }
+    if l.poured && angle >= l.rest - BACK {
+        l.poured = false
+        return .Lift
+    }
+    .None
+}
+
+/// The lid has stopped where it is.
+pub fn Lid.settle(mut l: Lid, ms: i64) -> Tilt {
+    if l.poured || l.angle < 0.0 { return .None }
+    let quick = l.left != 0 && ms - l.left <= QUICK
+    if l.rest - l.angle >= TIP && l.angle >= FLOOR && quick {
+        l.poured = true
+        return .Pour
+    }
+    // Somebody just wanted the screen lower. A closed lid keeps its old place in mind.
+    if l.angle >= FLOOR { l.rest = l.angle; l.left = 0 }
+    .None
+}
+
+/// How close the lid is to pouring, 0 to 1. The notch opens its mouth by this much.
+pub fn Lid.lean(l: Lid) -> f32 {
+    if l.angle < FLOOR || l.poured { return 0.0 }
+    ui.clamp01((l.rest - l.angle - 3.0) / (TIP - 3.0))
+}

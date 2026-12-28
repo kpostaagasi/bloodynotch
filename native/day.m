@@ -6,6 +6,7 @@
 static BOOL g_events_on, g_reminders_on;
 static EKEventStore *g_store;
 static unsigned g_day_turn;
+static NSArray<NSString *> *g_ransom;   // reminders windows wait for
 
 static BOOL allowed(EKEntityType type) { return [EKEventStore authorizationStatusForEntityType:type] == EKAuthorizationStatusFullAccess; }
 
@@ -72,19 +73,74 @@ static void read_day(void) {
     }];
 }
 
+/// Looks whether one of the reminders windows wait for has been ticked off, or thrown away.
+static void check_ransom(void) {
+    if (!g_ransom.count || !allowed(EKEntityTypeReminder)) return;
+    for (NSString *identifier in g_ransom) {
+        EKCalendarItem *item = [g_store calendarItemWithIdentifier:identifier];
+        // What the store hands out may be a copy from before the change.
+        if ([item isKindOfClass:EKReminder.class] && [item refresh] && !((EKReminder *)item).completed) continue;
+        push_event([@"paid:" stringByAppendingString:identifier]);
+    }
+}
+
+/// The calendars and reminders, with an ear on every change to them.
+static EKEventStore *store(void) {
+    if (g_store) return g_store;
+    g_store = [[EKEventStore alloc] init];
+    void (^again)(NSNotification *) = ^(NSNotification *n) {
+        (void)n;
+        if (g_events_on || g_reminders_on) read_day();
+        check_ransom();
+    };
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[ EKEventStoreChangedNotification, NSCalendarDayChangedNotification, NSSystemTimeZoneDidChangeNotification ])
+        [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:again];
+    return g_store;
+}
+
 void day_run(BOOL events, BOOL reminders) {
     BOOL same = events == g_events_on && reminders == g_reminders_on && g_store;
     g_events_on = events;
     g_reminders_on = reminders;
     if (same || (!events && !reminders && !g_store)) return;
-    if (!g_store) {
-        g_store = [[EKEventStore alloc] init];
-        void (^again)(NSNotification *) = ^(NSNotification *n) { (void)n; if (g_events_on || g_reminders_on) read_day(); };
-        NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-        for (NSNotificationName name in @[ EKEventStoreChangedNotification, NSCalendarDayChangedNotification, NSSystemTimeZoneDidChangeNotification ])
-            [nc addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:again];
-    }
+    store();
     read_day();
+}
+
+void day_ransom(NSArray<NSString *> *identifiers) {
+    g_ransom = identifiers;
+    if (!identifiers.count) return;
+    store();
+    check_ransom();
+}
+
+static void send_tasks(int access, NSArray *plans) { push_event([@"tasks:" stringByAppendingString:json_text(@{ @"access" : @(access), @"plans" : plans })]); }
+
+void day_tasks(void) {
+    EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:EKEntityTypeReminder];
+    if (status == EKAuthorizationStatusNotDetermined) {
+        [store() requestFullAccessToRemindersWithCompletion:^(BOOL granted, NSError *error) {
+            (void)error;
+            dispatch_async(dispatch_get_main_queue(), ^{ if (granted) day_tasks(); else send_tasks(2, @[]); });
+        }];
+        return;
+    }
+    if (status != EKAuthorizationStatusFullAccess) { send_tasks(2, @[]); return; }
+    NSPredicate *open = [store() predicateForIncompleteRemindersWithDueDateStarting:nil ending:nil calendars:nil];
+    [g_store fetchRemindersMatchingPredicate:open completion:^(NSArray<EKReminder *> *found) {
+        NSMutableArray *all = [NSMutableArray array];
+        for (EKReminder *r in found) {
+            NSDate *when = r.dueDateComponents ? [NSCalendar.currentCalendar dateFromComponents:r.dueDateComponents] : nil;
+            // What is due comes first, then the newest.
+            double rank = when ? when.timeIntervalSince1970 : 1e11 - r.creationDate.timeIntervalSince1970;
+            [all addObject:@{ @"rank" : @(rank), @"plan" : plan(r.calendarItemIdentifier, r.title, when, when, NO, YES, r.calendar, @"") }];
+        }
+        [all sortUsingDescriptors:@[ [NSSortDescriptor sortDescriptorWithKey:@"rank" ascending:YES] ]];
+        if (all.count > 9) [all removeObjectsInRange:NSMakeRange(9, all.count - 9)];
+        NSArray *plans = [all valueForKey:@"plan"];
+        dispatch_async(dispatch_get_main_queue(), ^{ send_tasks(1, plans); });
+    }];
 }
 
 /// Asks for access, or opens System Settings when it was refused before.
@@ -101,9 +157,8 @@ void day_ask(BOOL reminders) {
         (void)granted; (void)error;
         dispatch_async(dispatch_get_main_queue(), ^{ read_day(); });
     };
-    if (!g_store) g_store = [[EKEventStore alloc] init];
-    if (reminders) [g_store requestFullAccessToRemindersWithCompletion:answered];
-    else [g_store requestFullAccessToEventsWithCompletion:answered];
+    if (reminders) [store() requestFullAccessToRemindersWithCompletion:answered];
+    else [store() requestFullAccessToEventsWithCompletion:answered];
 }
 
 void day_done(NSString *identifier) {

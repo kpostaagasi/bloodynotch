@@ -1,0 +1,79 @@
+/// Who is at work, told from screens that move.
+namespace bloodynotch
+
+const T0: i64 = 1_000_000_000
+
+priv fn seen(wrote: i64, read: i64 = 0, says: str = "") -> Vital { Vital { id: "ttys001", name: "codex", cwd: "/Users/me/site", wrote, read, says: says.clone() } }
+
+/// Looks at `l` once a second for `n` seconds from second `from`, while its screen moves or not.
+priv fn watch_for(mut l: Life, from: i64, n: i64, moves: bool, types: bool = false) -> Vec<Turn> {
+    let turns: Vec<Turn> = []
+    for k in from..from + n {
+        let ms = T0 + k * 1_000
+        let t = l.hear(seen(if moves { ms } else { l.wrote }, if types { ms } else { l.read }), ms)
+        if !(t is .None) { turns.push(t) }
+    }
+    turns
+}
+
+test "three seconds of output are work, five of silence end it" {
+    let l = Life.meet(seen(T0 - 60_000))
+    assert l.agent && l.name == "Codex" && l.place == "site"
+    assert watch_for(mut l, 0, 2, true).is_empty() && !l.working
+    assert watch_for(mut l, 2, 8, true).len() == 1 && l.working
+    assert watch_for(mut l, 10, 4, false).is_empty() && l.working
+    let end = watch_for(mut l, 14, 2, false)
+    assert end.len() == 1 && end[0] is .Stopped && !l.working
+    assert l.worked(T0 + 60_000) == 9
+}
+
+test "a pause for breath does not end the work" {
+    let l = Life.meet(seen(T0 - 60_000))
+    let _ = watch_for(mut l, 0, 5, true)
+    assert watch_for(mut l, 5, 4, false).is_empty()
+    assert watch_for(mut l, 9, 3, true).is_empty() && l.working
+}
+
+test "typing is not the agent's work" {
+    let l = Life.meet(seen(T0 - 60_000))
+    assert watch_for(mut l, 0, 30, true, true).is_empty() && !l.working && l.beats.is_empty()
+}
+
+test "a program that draws itself at the start is not at work yet" {
+    let l = Life.meet(seen(T0))
+    for k in 0..6i64 { assert l.hear(Vital { born: T0, ..seen(T0 + k * 1_000) }, T0 + k * 1_000) is .None }
+    assert !l.working
+}
+
+test "what the bridge knows for certain counts at once" {
+    let l = Life.meet(Vital { id: "hc:studio/t7", name: "omp", cwd: "/home/me/api", machine: "studio" })
+    assert l.place == "api on studio" && l.agent
+    assert l.hear(seen(0, 0, "working"), T0) is .Began
+    assert l.hear(seen(0, 0, "working"), T0 + 1_000) is .None
+    assert l.hear(seen(0, 0, "still"), T0 + 2_000) is .Stopped
+    assert l.hear(seen(0, 0, "still"), T0 + 3_000) is .None
+}
+
+test "an app is an agent by the company it keeps, a build is not" {
+    assert Life.meet(Vital { id: "app:12", name: "Claude", pid: 12 }).agent
+    assert !Life.meet(Vital { id: "ttys002", name: "cargo" }).agent
+    assert agent_name("opencode") == "OpenCode" && agent_name("vim").is_empty()
+    assert agent_programs().starts_with("claude,codex,opencode,omp,")
+}
+
+test "the monitor keeps only what it can show" {
+    let l = Life.meet(seen(T0 - 60_000))
+    let _ = watch_for(mut l, 0, 60, true)
+    assert l.beats.len() <= MEMORY.to_u64() && l.beats[l.beats.len() - 1] == T0 / 1_000 + 59
+}
+
+test "a heartbeat begins and ends on the line and peaks once" {
+    assert height(0.0) == 0.0 && height(1.0) == 0.0
+    let top: f32 = 0.0
+    for k in 0..200u64 { top = std.f32.min(top, height(k.to_f32() / 200.0)) }
+    assert top < -0.9 && top >= -1.0
+}
+
+test "spans read like speech" {
+    assert span(12) == "12 s" && span(240) == "4 min" && span(3_600) == "1 h" && span(4_800) == "1 h 20 min"
+}

@@ -42,3 +42,12 @@ jobs:
       - run: blood test
       - name: Build the app
         run: ./tools/bundle.sh build/BloodyNotch.app --release
+
+      # The pictures show a change to the looks without a Mac at hand.
+      - name: Draw every screen
+        run: mkdir -p shots && BLOODYNOTCH_SHOTS="$PWD/shots" ./build/bloodynotch
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screens
+          path: shots
+          retention-days: 7

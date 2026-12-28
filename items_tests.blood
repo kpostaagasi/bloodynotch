@@ -10,21 +10,24 @@ priv fn item(at: i64) -> Item { Item { win: Win { app: "Safari", wid: 7 }, at } 
 test "afternoon choices" {
     let now = at_local(15, 0)
     let c = choices(now)
-    assert c[0].at == now.secs + 1_200
-    assert c[2].label == "This evening" && c[2].at == now.secs + 5 * 3_600
-    assert c[3].label == "Tomorrow morning" && c[3].at == now.secs + 18 * 3_600
-    assert c[4].label == "In 3 hours"
+    assert c.len() == 6
+    assert c[0].at == now.secs + 1_200 && c[1].at == now.secs + 3_600 && c[2].at == now.secs + 10_800
+    assert c[3].label == "This evening" && c[3].at == now.secs + 5 * 3_600
+    assert c[4].label == "Tomorrow morning" && c[4].at == now.secs + 18 * 3_600
+    // Tomorrow is Monday, so the last one looks further ahead.
+    assert c[5].label == "Saturday morning" && c[5].at == c[4].at + 5 * 86_400
     let friday = Now { secs: now.secs - 2 * 86_400, offset: TR }
-    assert choices(friday)[4].label == "Monday morning" && choices(friday)[4].at == c[3].at
+    assert choices(friday)[5].label == "Monday morning" && choices(friday)[5].at == c[4].at
 }
 
 test "late evening moves to tomorrow, and night means this morning" {
     let late = at_local(23, 0)
-    assert choices(late)[2].label == "Tomorrow evening"
-    assert choices(late)[2].at == late.secs + 21 * 3_600
+    assert choices(late)[3].label == "Tomorrow evening"
+    assert choices(late)[3].at == late.secs + 21 * 3_600
     let night = at_local(1, 0)
-    assert choices(night)[3].label == "This morning"
-    assert choices(night)[3].at == night.secs + 8 * 3_600
+    assert choices(night)[4].label == "This morning"
+    assert choices(night)[4].at == night.secs + 8 * 3_600
+    assert choices(night)[5].label == "Monday morning" && choices(night)[5].at == night.secs + 32 * 3_600
 }
 
 test "every choice lies in the future" {
@@ -37,11 +40,15 @@ test "every choice lies in the future" {
 test "when reads naturally" {
     let now = at_local(15, 0)
     let c = choices(now)
-    assert item(c[2].at).when(now) == "today 20:00"
-    assert item(c[3].at).when(now) == "tomorrow 09:00"
-    assert item(c[3].at + 2 * 86_400).when(now) == "Wednesday 09:00"
+    assert item(c[3].at).when(now) == "today 20:00"
+    assert item(c[4].at).when(now) == "tomorrow 09:00"
+    assert item(c[4].at + 2 * 86_400).when(now) == "Wednesday 09:00"
     assert item(0).when(now) == "when you call it"
     assert Item { wait_bundle: "com.microsoft.Excel", wait_app: "Excel", ..item(0) }.when(now) == "when Excel opens"
+    assert Item { wait_life: "ttys003", wait_app: "Claude Code", ..item(0) }.when(now) == "when Claude Code is done"
+    assert Item { wait_life: "ttys003", ..item(0) }.when(now) == "when it is done"
+    assert Item { wait_task: "x", wait_app: "Send the invoice", ..item(0) }.when(now) == "once “Send the invoice” is ticked off"
+    assert Item { tilt: true, ..item(0) }.when(now) == "when you lift the lid"
 }
 
 test "due only after its time, and never by app name alone" {

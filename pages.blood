@@ -259,11 +259,20 @@ priv fn draw_pool(s: State, w: f32, mut v: ui.View<Msg>) {
         v.row_at("tag", i, ui.Box { w: .Hug, pad: ui.Insets { left: x - gap / 2.0, top: h - 31.0 } }) { mut v =>
             v.row("c", ui.Box { w: .Fixed { pt: gap }, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center }) { mut v =>
                 if it.at > 0 { v.text("w", hm(it.at, s.now), cap_st(ink(), number(14.0), mut v)) }
-                else { line("w", if it.wait_app.is_empty() { "Until you call" } else { "With ${it.wait_app}" }, gap - 8.0, ink(), font(11.5, ui.FACE_SEMIBOLD), mut v) }
+                else { line("w", until(it), gap - 8.0, ink(), font(11.5, ui.FACE_SEMIBOLD), mut v) }
             }
         }
     }
     draw_pool_head(s, w, named, left, mut v)
+}
+
+/// What a window without a time waits for, in two or three words.
+priv fn until(it: Item) -> str {
+    if it.tilt { "Lift the lid" }
+    else if !it.wait_task.is_empty() { it.wait_app.clone() }
+    else if !it.wait_life.is_empty() { "When it's done" }
+    else if it.wait_app.is_empty() { "Until you call" }
+    else { "With ${it.wait_app}" }
 }
 
 priv fn draw_pool_head(s: State, w: f32, named: Option<u64>, left: i64, mut v: ui.View<Msg>) {
@@ -295,7 +304,7 @@ priv fn draw_pool_head(s: State, w: f32, named: Option<u64>, left: i64, mut v: u
                 pill("end", "", "End now", .Quiet, Msg.Unfocus, mut v)
             } else {
                 pill("f25", "", "Focus 25", .Quiet, Msg.Focus { minutes: 25 }, mut v)
-                pill("f50", "", "Focus 50", .Quiet, Msg.Focus { minutes: 50 }, mut v)
+                if n > 1 { pill("back", "", "Give all back", .Quiet, Msg.GiveAll, mut v) } else { pill("f50", "", "Focus 50", .Quiet, Msg.Focus { minutes: 50 }, mut v) }
                 pill("all", "", "Swallow all", .Red, Msg.Crunch, mut v)
             }
         }

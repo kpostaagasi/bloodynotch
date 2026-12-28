@@ -1,7 +1,7 @@
 // macOS bridge for BloodyNotch: everything Blood cannot reach by itself.
 // This file holds other apps' windows (Accessibility), window snapshots (ScreenCaptureKit), global
 // keys, the pointer over the notch, and the full-screen overlay that plays the mesh animation Blood
-// computes. Its neighbours: media.m, sound.m, day.m, shelf.m and mirror.m.
+// computes. Its neighbours: media.m, sound.m, day.m, shelf.m, mirror.m, pulse.m, lid.m and drain.m.
 //
 // Threading: every exported function runs on the main thread, which is also Blood's UI thread.
 // Events travel to Blood through a queue plus one byte on a pipe that Blood's runner watches.
@@ -342,6 +342,9 @@ static void capture_once(void) {
     }];
 }
 
+/// Whether this run is for a recording: terminals, lid and heat then follow a script.
+static BOOL staged(void) { return getenv("BLOODYNOTCH_DEMO") != NULL; }
+
 /// Starts the bridge. Returns the descriptor that becomes readable when events are waiting, or -1.
 int32_t nt_start(void) {
     if (g_pipe[0] >= 0) return g_pipe[0];
@@ -380,8 +383,13 @@ int32_t nt_start(void) {
         NSRunningApplication *app = n.userInfo[NSWorkspaceApplicationKey];
         if (app.bundleIdentifier) push_event([@"app:" stringByAppendingString:app.bundleIdentifier]);
     };
+    void (^front)(NSRunningApplication *) = ^(NSRunningApplication *app) { if (app) push_event([NSString stringWithFormat:@"front:%d", app.processIdentifier]); };
     [nc addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:app_event];
-    [nc addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:app_event];
+    [nc addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        app_event(n);
+        front(n.userInfo[NSWorkspaceApplicationKey]);
+    }];
+    front(NSWorkspace.sharedWorkspace.frontmostApplication);
     [nc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; push_event(@"wake"); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *n) { (void)n; push_event(@"screen"); }];
@@ -392,6 +400,10 @@ int32_t nt_start(void) {
     if (power) { CFRunLoopAddSource(CFRunLoopGetMain(), power, kCFRunLoopCommonModes); CFRelease(power); }
     check_power();
     capture_once();
+    if (!staged()) heat_watch();
+    // On stage the events come from a script; see BLOODYNOTCH_DEMO in main.blood.
+    else [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.kpostaagasi.bloodynotch.stage" object:nil queue:NSOperationQueue.mainQueue
+                                                                usingBlock:^(NSNotification *n) { if ([n.object isKindOfClass:NSString.class]) push_event(n.object); }];
     return g_pipe[0];
 }
 
@@ -651,6 +663,15 @@ void nt_lift(uint64_t wid) {
     });
 }
 
+/// Brings an app to the front. Activation from the background can be declined; Accessibility is
+/// allowed to insist.
+static void bring_forward(pid_t pid) {
+    [[NSRunningApplication runningApplicationWithProcessIdentifier:pid] activateWithOptions:0];
+    AXUIElementRef ax = AXUIElementCreateApplication(pid);
+    AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute, kCFBooleanTrue);
+    CFRelease(ax);
+}
+
 /// Brings the window back to its old place, in front. Returns 0 when it no longer exists.
 uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height) {
     dispatch_sync(lift_queue(), ^{});   // a lift still under way finishes first
@@ -670,11 +691,7 @@ uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height
     AXUIElementPerformAction(w, kAXRaiseAction);
     CFRelease(pv);
     CFRelease(sv);
-    [app activateWithOptions:0];
-    // Activation from a background app can be declined; Accessibility is allowed to insist.
-    AXUIElementRef ax = AXUIElementCreateApplication(pid);
-    AXUIElementSetAttributeValue(ax, kAXFrontmostAttribute, kCFBooleanTrue);
-    CFRelease(ax);
+    bring_forward(pid);
     [g_app_hidden removeObject:@(wid)];
     [g_windows removeObjectForKey:@(wid)];
     return 1;
@@ -739,9 +756,10 @@ static CGImageRef stand_in(NSString *path, CGSize size) CF_RETURNS_RETAINED {
     return img;
 }
 
-/// Photographs the window, then sends `shot:<wid>`.
+/// Photographs the window, then sends `shot:<wid>`. A picture that is still kept is used again.
 void nt_snapshot(uint64_t wid, const uint8_t *path, size_t path_len, float w, float h) {
     if (!g_shots) g_shots = [NSMutableDictionary dictionary];
+    if (g_shots[@(wid)]) { push_event([NSString stringWithFormat:@"shot:%llu", wid]); return; }
     NSString *app_path = text_in(path, path_len);
     void (^done)(CGImageRef) = ^(CGImageRef img) {
         id shot = img ? (__bridge id)img : CFBridgingRelease(stand_in(app_path, CGSizeMake(w, h)));
@@ -792,19 +810,28 @@ static NSString *const kShader =
      "  float3 rgb = mix(c.rgb, mix(blood * c.a, float3(0.863, 0.122, 0.227) * c.a, smoothstep(0.7, 1.0, 1 - k)), turn);\n"
      "  return float4(rgb, c.a); }\n";
 
+/// One window of the animation.
+@interface NTAct : NSObject
+@property (nonatomic, strong) id picture;   // CGImage, until the texture is made
+@property (nonatomic, strong) id<MTLTexture> texture;
+@property (nonatomic, strong) id<MTLBuffer> vertices;
+@property (nonatomic, assign) double wait;
+@end
+@implementation NTAct
+@end
+
 @interface NTPlayer : NSObject
 @property (nonatomic, strong) NSPanel *panel;
 @property (nonatomic, strong) CAMetalLayer *layer;
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @property (nonatomic, strong) id<MTLRenderPipelineState> pipeline;
-@property (nonatomic, strong) id<MTLBuffer> vertices;
 @property (nonatomic, strong) id<MTLBuffer> indices;
-@property (nonatomic, strong) id<MTLTexture> texture;
+@property (nonatomic, strong) NSMutableArray<NTAct *> *acts;   // front first
 @property (nonatomic, strong) CADisplayLink *link;
 @property (nonatomic, assign) NSUInteger cols, rows, frames, indexCount;
-@property (nonatomic, assign) double seconds, began;
-@property (nonatomic, assign) BOOL backwards, started;
+@property (nonatomic, assign) double seconds, longest, began, covered;
+@property (nonatomic, assign) BOOL backwards, started, going;
 @end
 
 @implementation NTPlayer
@@ -873,9 +900,8 @@ static NSString *const kShader =
     return t;
 }
 
-- (void)drawAt:(double)progress {
-    double at = (self.backwards ? 1 - progress : progress) * (double)(self.frames - 1);
-    NSUInteger a = MIN((NSUInteger)at, self.frames - 1), b = MIN(a + 1, self.frames - 1);
+/// Draws every window as it is `t` seconds in.
+- (void)drawAt:(double)t {
     NSUInteger stride = self.cols * self.rows * sizeof(Vertex);
     id<CAMetalDrawable> drawable = [self.layer nextDrawable];
     if (!drawable) return;
@@ -886,14 +912,21 @@ static NSString *const kShader =
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     id<MTLCommandBuffer> cb = [self.queue commandBuffer];
     id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
-    struct { float w, h, mix; uint32_t cols, rows; float pad; } u = {
-        (float)self.panel.frame.size.width, (float)self.panel.frame.size.height, (float)(at - (double)a), (uint32_t)self.cols, (uint32_t)self.rows, 0 };
     [e setRenderPipelineState:self.pipeline];
-    [e setVertexBuffer:self.vertices offset:a * stride atIndex:0];
-    [e setVertexBuffer:self.vertices offset:b * stride atIndex:1];
-    [e setVertexBytes:&u length:sizeof u atIndex:2];
-    [e setFragmentTexture:self.texture atIndex:0];
-    [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:self.indexCount indexType:MTLIndexTypeUInt32 indexBuffer:self.indices indexBufferOffset:0];
+    for (NTAct *act in self.acts.reverseObjectEnumerator) {
+        double u = (t - act.wait) / self.seconds;
+        // Not out of the notch yet, or already in it.
+        if (self.backwards ? u <= 0 : u >= 1) continue;
+        double at = (self.backwards ? 1 - MIN(1, u) : MAX(0, u)) * (double)(self.frames - 1);
+        NSUInteger a = MIN((NSUInteger)at, self.frames - 1), b = MIN(a + 1, self.frames - 1);
+        struct { float w, h, mix; uint32_t cols, rows; float pad; } uniforms = {
+            (float)self.panel.frame.size.width, (float)self.panel.frame.size.height, (float)(at - (double)a), (uint32_t)self.cols, (uint32_t)self.rows, 0 };
+        [e setVertexBuffer:act.vertices offset:a * stride atIndex:0];
+        [e setVertexBuffer:act.vertices offset:b * stride atIndex:1];
+        [e setVertexBytes:&uniforms length:sizeof uniforms atIndex:2];
+        [e setFragmentTexture:act.texture atIndex:0];
+        [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:self.indexCount indexType:MTLIndexTypeUInt32 indexBuffer:self.indices indexBufferOffset:0];
+    }
     [e endEncoding];
     [cb presentDrawable:drawable];
     [cb commit];
@@ -901,49 +934,77 @@ static NSString *const kShader =
 
 - (void)tick:(CADisplayLink *)link {
     if (!self.started) {
-        // The first frame covers the real window exactly; Blood puts that window away on `cover`.
+        // The first frame covers the real windows exactly; Blood puts those away on `cover`.
         self.started = YES;
+        NSArray<NTAct *> *acts = self.acts;
+        dispatch_apply(acts.count, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t i) {
+            acts[i].texture = [self textureFrom:(__bridge CGImageRef)acts[i].picture];
+            acts[i].picture = nil;
+        });
         [self drawAt:0];
-        self.began = CACurrentMediaTime() + 0.05;
+        self.covered = CACurrentMediaTime();
         push_event(@"cover");
         return;
     }
-    double t = MAX(0, (CACurrentMediaTime() - self.began) / self.seconds);
-    [self drawAt:MIN(1, t)];
-    if (t < 1) return;
+    if (!self.going) {
+        // The picture holds still until Blood says `go`, or for a second if it never does.
+        if (CACurrentMediaTime() - self.covered < 1) return;
+        self.going = YES;
+        self.began = CACurrentMediaTime();
+    }
+    double t = CACurrentMediaTime() - self.began;
+    [self drawAt:t];
+    if (t < self.longest + self.seconds) return;
     [link invalidate];
     self.link = nil;
     push_event(@"played");
     if (!self.backwards) [self hide];
 }
 
+- (void)go {
+    if (!self.link || !self.started || self.going) return;
+    self.going = YES;
+    self.began = CACurrentMediaTime();
+}
+
 - (void)hide {
     if (self.link) return;
     [self.panel orderOut:nil];
-    self.texture = nil;
-    self.vertices = nil;
+    [self.acts removeAllObjects];
 }
 
 @end
 
 static NTPlayer *g_player;
 
-/// Plays `frames` meshes of `cols` x `rows` vertices over `seconds`. Sends `cover` once the first
-/// frame is up and `played` at the end. Played backwards, the last frame stays until `nt_uncover`.
-uint64_t nt_play(uint64_t wid, const float *mesh, size_t len, uint64_t cols, uint64_t rows, uint64_t frames, float seconds, uint64_t backwards) {
+/// Adds a window to the animation: `frames` meshes of `cols` x `rows` vertices over `seconds`, begun
+/// `wait` seconds after the rest. All windows added in one go play together, the first one in front.
+/// Sends `cover` once the first frame is up and `played` at the end. Played backwards, the last
+/// frame stays until `nt_uncover`.
+uint64_t nt_play(uint64_t wid, const float *mesh, size_t len, uint64_t cols, uint64_t rows, uint64_t frames, float seconds, float wait, uint64_t backwards) {
     if (cols < 2 || rows < 2 || frames < 2 || len != cols * rows * frames * 3) return 0;
-    CGImageRef img = (__bridge CGImageRef)g_shots[@(wid)];
+    id img = g_shots[@(wid)];
     if (!img) return 0;
     if (!g_player) g_player = [[NTPlayer alloc] init];
     NTPlayer *p = g_player;
-    if (p.link || ![p prepare]) return 0;
+    if ((p.link && p.started) || ![p prepare]) return 0;
+    NTAct *act = [[NTAct alloc] init];
+    act.picture = img;
+    act.wait = wait;
+    act.vertices = [p.device newBufferWithBytes:mesh length:len * sizeof(float) options:MTLResourceStorageModeShared];
+    if (p.link) {
+        [p.acts addObject:act];
+        p.longest = MAX(p.longest, wait);
+        return 1;
+    }
     NSScreen *screen = notch_screen();
     [p.panel setFrame:screen.frame display:NO];
     p.layer.contentsScale = screen.backingScaleFactor;
     p.layer.drawableSize = CGSizeMake(screen.frame.size.width * screen.backingScaleFactor, screen.frame.size.height * screen.backingScaleFactor);
-    p.texture = [p textureFrom:img];
-    p.vertices = [p.device newBufferWithBytes:mesh length:len * sizeof(float) options:MTLResourceStorageModeShared];
-    p.cols = cols; p.rows = rows; p.frames = frames; p.seconds = seconds; p.backwards = backwards != 0; p.started = NO;
+    p.acts = [NSMutableArray arrayWithObject:act];
+    p.longest = wait;
+    p.cols = cols; p.rows = rows; p.frames = frames; p.seconds = seconds; p.backwards = backwards != 0;
+    p.started = p.going = NO;
     NSMutableData *ix = [NSMutableData data];
     for (uint32_t y = 0; y + 1 < rows; y++) for (uint32_t x = 0; x + 1 < cols; x++) {
         uint32_t a = y * (uint32_t)cols + x, b = a + 1, c = a + (uint32_t)cols, d = c + 1;
@@ -1094,6 +1155,9 @@ static void run_parts(uint64_t bits) {
     shelf_run(bits & 32);
     g_swipes = (bits & 64) != 0;
     g_hover = (bits & 128) != 0;
+    if (staged()) return;
+    pulse_run((bits & 256) != 0);
+    lid_run((bits & 512) != 0);
 }
 
 /// "x,y,w,h" from the top centre of the screen, y down.
@@ -1103,6 +1167,17 @@ static NSRect box_from(NSString *text) {
     NSRect s = notch_screen().frame;
     double x = n[0].doubleValue, y = n[1].doubleValue, w = n[2].doubleValue, h = n[3].doubleValue;
     return NSMakeRect(NSMidX(s) + x, NSMaxY(s) - y - h, w, h);
+}
+
+/// A JSON list of strings, empty when it is anything else.
+static NSArray<NSString *> *list_from(NSString *text) {
+    id list = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    return [list isKindOfClass:NSArray.class] ? list : @[];
+}
+
+/// The terminal or app behind a window of `pid`, as JSON.
+uint64_t nt_life_behind(uint64_t pid, uint8_t *out, size_t cap) {
+    @autoreleasepool { return copy_out(json_text(pulse_behind((pid_t)pid)), out, cap); }
 }
 
 uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t arg_len) {
@@ -1120,11 +1195,20 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"thumb"]) shelf_thumb(number, path);
         else if ([c isEqual:@"forget"]) shelf_forget(number);
         else if ([c isEqual:@"carry"]) shelf_carry(number, path);
-        else if ([c isEqual:@"airdrop"]) shelf_airdrop([NSJSONSerialization JSONObjectWithData:[a dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil]);
+        else if ([c isEqual:@"airdrop"]) shelf_airdrop(list_from(a));
         else if ([c isEqual:@"awake"]) keep_awake(number != 0);
         else if ([c isEqual:@"mirror"]) mirror_show(box_from(a));
         else if ([c isEqual:@"askday"]) day_ask([a isEqual:@"reminders"]);
         else if ([c isEqual:@"done"]) day_done(a);
+        else if ([c isEqual:@"tasks"]) day_tasks();
+        else if ([c isEqual:@"ransom"]) day_ransom(list_from(a));
+        else if ([c isEqual:@"go"]) [g_player go];
+        else if ([c isEqual:@"front"]) bring_forward((pid_t)number);
+        else if ([c isEqual:@"names"]) pulse_names(a);
+        else if ([c isEqual:@"watch"]) pulse_watch(list_from(a));
+        else if ([c isEqual:@"drain"]) { if (!staged()) drain_run(number != 0); }
+        else if ([c isEqual:@"quit"]) drain_stake((pid_t)number);
+        else if ([c isEqual:@"tone"]) flat_tone();
         else return 0;
         return 1;
     }

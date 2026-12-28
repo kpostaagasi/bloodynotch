@@ -177,6 +177,20 @@ static void check_pointer(void) {
     });
 }
 
+/// The last event of a quick flick can get lost while the app sleeps, and a pointer at rest sends no
+/// more. So this has another look a moment after the last one that arrived.
+static void look_again(void) {
+    static BOOL due, moved;
+    if (due) { moved = YES; return; }
+    due = YES;
+    moved = NO;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        due = NO;
+        check_pointer();
+        if (moved) look_again();
+    });
+}
+
 /// With hovering off, a click on the notch opens it.
 static void check_click(void) {
     if (g_hover || g_open || !pointer_in()) return;
@@ -384,6 +398,7 @@ int32_t nt_start(void) {
         if (e.type == NSEventTypeLeftMouseDown) { check_click(); return; }
         check_pointer();
         check_screen();
+        look_again();
     };
     static id monitor;
     monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:seen];

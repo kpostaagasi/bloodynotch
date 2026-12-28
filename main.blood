@@ -928,6 +928,10 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
                 enter(mut s, .Idle)
             }
         }
+        .GoTo { pid } => {
+            let _ = Mac.send("front", "$pid")
+            enter(mut s, .Idle)
+        }
         .Stake { pid } => {
             let _ = Mac.send("quit", "$pid")
             s.drain.apps.retain { d => d.pid != pid }

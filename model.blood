@@ -297,7 +297,8 @@ pub enum Msg {
     AllowDay
     /// Go to agent `n`.
     Visit { n: u64 }
-    /// Quit an app that drinks too much.
+    /// Go to an app, or quit it because it drinks too much.
+    GoTo { pid: u64 }
     Stake { pid: u64 }
     /// Tick off the reminder the current window waits for, or hand the window over without that.
     PayUp

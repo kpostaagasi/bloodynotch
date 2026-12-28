@@ -1,0 +1,43 @@
+/// What the pointer finds on the vampires page.
+namespace bloodynotch
+
+/// The page, and what the last clicks on it asked for.
+priv struct Tried { s: State, staked: u64 = 0, went: u64 = 0 }
+
+priv fn tried_draw(t: Tried, mut v: ui.View<Msg>) { draw(t.s, mut v) }
+
+priv fn tried_on(mut t: Tried, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Stake { pid } { t.staked = pid }
+    if msg is .GoTo { pid } { t.went = pid }
+    cmds
+}
+
+test "pointing at an app offers a stake, and the stake can be clicked" {
+    let t = Tried { s: scene("vampires") }
+    let size = stage_size(t.s.geo)
+    let w = ui.Scene.open<Msg>(1024u64, size.w, size.h)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = w.step_with(t, mut sh, text, tried_draw)
+
+    // The middle of the second app: its icon, and the spot where the stake shows up.
+    let x = (size.w - PANEL_W) / 2.0 + CELLS_X + CELL_W * 1.5
+    let icon = t.s.geo.notch_h + MOUTH_Y + 17.0
+    let stake = t.s.geo.notch_h + MOUTH_Y + 77.0
+
+    w.input_with(mut t, ui.Input.Move { x, y: icon }, tried_draw, tried_on)
+    let _ = w.step_with(t, mut sh, text, tried_draw)
+    w.input_with(mut t, ui.Input.Move { x, y: stake }, tried_draw, tried_on)
+    let _ = w.step_with(t, mut sh, text, tried_draw)
+    w.input_with(mut t, ui.Input.Down { x, y: stake }, tried_draw, tried_on)
+    w.input_with(mut t, ui.Input.Up { x, y: stake }, tried_draw, tried_on)
+    assert t.staked == 2 && t.went == 0
+
+    // The icon itself is no trap: it only brings the app to the front.
+    w.input_with(mut t, ui.Input.Move { x, y: icon }, tried_draw, tried_on)
+    let _ = w.step_with(t, mut sh, text, tried_draw)
+    w.input_with(mut t, ui.Input.Down { x, y: icon }, tried_draw, tried_on)
+    w.input_with(mut t, ui.Input.Up { x, y: icon }, tried_draw, tried_on)
+    assert t.went == 2
+}

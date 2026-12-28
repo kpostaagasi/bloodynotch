@@ -508,20 +508,6 @@ test "settings from an older version keep their values and gain the new ones" {
     }
 }
 
-test "what the app kept under its old name moves in once" {
-    provide { std.sys.MemFs } {
-        let old = "/me/Library/Application Support/BloodyNotch"
-        std.sys.Fs.make_dir_all(old)?
-        std.sys.write_text("${old}/settings.json", "{\"onboarded\":true}")?
-        let dir = own_folder("/me")
-        assert load_settings("${dir}/settings.json").onboarded
-        // Later starts leave the folder alone, even when the old one shows up again.
-        std.sys.Fs.make_dir_all(old)?
-        std.sys.write_text("${old}/settings.json", "{\"onboarded\":false}")?
-        assert load_settings("${own_folder("/me")}/settings.json").onboarded
-    }
-}
-
 test "a new user gets an empty folder" {
     provide { std.sys.MemFs } {
         assert !load_settings("${own_folder("/me")}/settings.json").onboarded

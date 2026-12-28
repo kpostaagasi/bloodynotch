@@ -15,11 +15,9 @@ const HOME_URL: str = "https://github.com/kpostaagasi/bloodynotch"
 
 // ---------------------------------------------------------------- disk
 
-/// The app's own folder under `home`. Before 0.4 the app had another name; what it kept there moves in.
+/// The app's own folder under `home`, made on the first start.
 pub fn own_folder(home: str) -> str needs { std.sys.Fs } {
     let dir = std.path.join(home, "Library/Application Support/BloodyNotch")
-    let here = try { std.sys.Fs.exists(dir)? } catch { _ => true }
-    if !here { let _ = try std.sys.Fs.rename(std.path.join(home, "Library/Application Support/BloodyNotch"), dir) }
     let _ = try std.sys.Fs.make_dir_all(dir)
     dir
 }

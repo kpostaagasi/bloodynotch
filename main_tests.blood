@@ -46,13 +46,16 @@ priv layer CalmMac: Mac {
     fn chime() {}
     fn login_at_start(_on: u64) -> u64 { 1 }
     fn login_wanted() -> u64 { 0 }
+    fn send(_cmd: [u8], _arg: [u8]) -> u64 { 1 }
+    fn picture(_id: u64, mut _out: [u8]) -> u64 { 0 }
+    fn resource(_name: [u8], mut _out: [u8]) -> u64 { 0 }
 }
 
-priv fn fresh() -> State { State { file: "/items.json", sfile: "/settings.json", now: Now { secs: 1_798_372_800, offset: 10_800 } } }
+priv fn rested() -> State { State { file: "/items.json", sfile: "/settings.json", shelf_file: "/shelf.json", now: Now { secs: 1_798_372_800, offset: 10_800 } } }
 
 /// Runs the shortcut up to the moment the picker is on screen.
 priv fn swallowed() -> State needs { Mac, std.sys.Fs } {
-    let s = fresh()
+    let s = rested()
     event(mut s, "key")
     event(mut s, "shot:7")
     event(mut s, "cover")
@@ -62,7 +65,7 @@ priv fn swallowed() -> State needs { Mac, std.sys.Fs } {
 
 /// Runs swallow-all the same way.
 priv fn crunched(minutes: i64) -> State needs { Mac, std.sys.Fs } {
-    let s = fresh()
+    let s = rested()
     begin_all(mut s, minutes)
     event(mut s, "shot:7")
     event(mut s, "cover")
@@ -72,7 +75,7 @@ priv fn crunched(minutes: i64) -> State needs { Mac, std.sys.Fs } {
 
 test "the shortcut swallows the front window and asks when" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
+        let s = rested()
         event(mut s, "key")
         assert s.phase is .Shooting
         event(mut s, "shot:99")
@@ -138,7 +141,7 @@ test "choosing an app waits for exactly that app" {
 
 test "the shortcut does nothing in the middle of an animation" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
+        let s = rested()
         event(mut s, "key")
         event(mut s, "shot:7")
         event(mut s, "key")
@@ -156,7 +159,7 @@ test "a missing or damaged file starts empty" {
 
 test "swallow-all puts every window in one batch and asks once" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
+        let s = rested()
         begin_all(mut s, 0)
         assert s.phase is .Shooting && s.pending.len() == 2
         event(mut s, "shot:7")
@@ -179,7 +182,7 @@ test "a focus session returns everything when the timer rings" {
         assert s.items[0].focus && s.items[1].focus && s.items[2].focus
         assert s.items[0].at == s.now.secs + 1_500 && s.items[2].at == s.now.secs + 1_500
         assert focus_left(s) == 1_500
-        assert has_ears(s)
+        assert wing(s) is .Focus
         // Due: every window of the batch is queued.
         let later = Now { secs: s.now.secs + 1_500, offset: s.now.offset }
         for it in s.items { assert it.is_due(later) }
@@ -213,27 +216,32 @@ test "calling one window back leaves the rest of the batch inside" {
     }
 }
 
-test "music and power reach the ears" {
+test "music and power reach the wings" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
-        assert !has_ears(s)
-        event(mut s, "music:{\"playing\":true,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\"}")
-        assert s.music.playing && s.music.title == "Time" && has_ears(s)
-        event(mut s, "music:{\"playing\":false,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\"}")
-        assert !s.music.playing && !has_ears(s)
-        // The first report is the baseline; plugging in afterwards flashes the charge.
+        let s = rested()
+        assert wing(s) is .None
+        event(mut s, "now:{\"playing\":true,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\"}")
+        assert s.track.title == "Time" && wing(s) is .Music
+        // A new track introduces itself once.
+        assert peeking(s) && s.peek_text == "Time" && s.peek_sub == "Pink Floyd"
+        s.peek_until = 0
+        event(mut s, "now:{\"playing\":true,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\",\"at\":4.0}")
+        assert !peeking(s)
+        event(mut s, "now:{\"playing\":false,\"title\":\"Time\",\"artist\":\"Pink Floyd\",\"app\":\"Music\"}")
+        assert wing(s) is .None
+        // The first report is the baseline; plugging in afterwards shows the charge.
         event(mut s, "power:{\"present\":true,\"pct\":80,\"charging\":false,\"plugged\":false}")
         assert s.power_seen && s.flash_until == 0
         event(mut s, "power:{\"present\":true,\"pct\":82,\"charging\":true,\"plugged\":true}")
-        assert s.flash_until == s.now.secs + 5 && s.flash_text == "82%" && has_ears(s)
+        assert s.flash_until == s.now.secs + 5 && s.flash_text == "82%" && wing(s) is .Flash
         event(mut s, "power:{\"present\":true,\"pct\":18,\"charging\":false,\"plugged\":false}")
-        assert s.flash_text == "18%" && s.flash_icon == "battery.25"
+        assert s.flash_text == "18%"
     }
 }
 
 test "settings return to the panel on Esc and leave closes everything" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
+        let s = rested()
         event(mut s, "enter")
         assert s.phase is .Open
         enter(mut s, .Settings)
@@ -259,8 +267,8 @@ test "shortcut presets have names in every position" {
 
 test "an ignored app is left alone and never batched" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
-        add_ignored(mut s, "com.apple.Safari", "Safari")
+        let s = rested()
+        add_ignored(mut s, App { bundle: "com.apple.Safari", app: "Safari", path: "/s" })
         assert is_ignored(s.settings, "com.apple.Safari")
         assert !is_ignored(s.settings, "com.apple.Notes")
         // A single swallow of an ignored app only explains itself.
@@ -278,9 +286,9 @@ test "an ignored app is left alone and never batched" {
 
 test "ignored apps are listed once and settings survive a round trip" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
-        add_ignored(mut s, "com.apple.Safari", "Safari")
-        add_ignored(mut s, "com.apple.Safari", "Safari again")
+        let s = rested()
+        add_ignored(mut s, App { bundle: "com.apple.Safari", app: "Safari", path: "/s" })
+        add_ignored(mut s, App { bundle: "com.apple.Safari", app: "Safari again", path: "/s" })
         assert s.settings.ignore.len() == 1
         assert s.settings.ignore[0].app == "Safari"
         s.settings.hotkey = 2
@@ -299,12 +307,221 @@ test "ignored apps are listed once and settings survive a round trip" {
 
 test "onboarding finishes once and stays finished" {
     provide { CalmMac, std.sys.MemFs } {
-        let s = fresh()
+        let s = rested()
         assert !s.settings.onboarded
         enter(mut s, .Onboarding)
         event(mut s, "esc")
         assert s.phase is .Idle
         assert s.settings.onboarded
         assert load_settings("/settings.json").onboarded
+    }
+}
+
+// ---------------------------------------------------------------- the rest of the notch
+
+priv fn meeting(at: i64) -> Plan { Plan { id: "m", title: "Review", start: at, end: at + 1_800, link: "https://meet.google.com/abc" } }
+
+test "opening shows the page the closed notch was talking about" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = crunched(25)
+        assert wing(s) is .Focus
+        event(mut s, "enter")
+        assert s.phase is .Open && s.page is .Hole
+        event(mut s, "leave")
+        // Music alone brings up the player.
+        s.items.clear()
+        s.track = Track { playing: true, title: "Time" }
+        event(mut s, "enter")
+        assert s.page is .Now
+        event(mut s, "leave")
+        // With nothing to say, the last page stays.
+        s.track = Track {}
+        s.page = .Shelf
+        event(mut s, "enter")
+        assert s.page is .Shelf
+    }
+}
+
+test "swipes open, turn pages, stop at the ends and close" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "swipe:left")
+        assert s.phase is .Idle
+        event(mut s, "swipe:down")
+        assert s.phase is .Open && s.page is .Now
+        event(mut s, "swipe:right")
+        assert s.page is .Now
+        event(mut s, "swipe:left")
+        assert s.page is .Hole
+        event(mut s, "swipe:left")
+        event(mut s, "swipe:left")
+        assert s.page is .Shelf
+        event(mut s, "swipe:up")
+        assert s.phase is .Idle
+        // Without a shelf the hole is the last page.
+        flip(mut s, 4)
+        assert s.page is .Now
+        event(mut s, "swipe:down")
+        event(mut s, "swipe:left")
+        event(mut s, "swipe:left")
+        assert s.page is .Hole
+    }
+}
+
+test "dropped files wait on the shelf, newest first, and survive a restart" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "drag:on")
+        assert s.phase is .Open && s.page is .Shelf && s.dragging
+        event(mut s, "drag:over")
+        assert s.over
+        event(mut s, "files:[\"/a/one.pdf\",\"/a/two.key\"]")
+        assert !s.dragging && !s.over
+        assert s.shelf.len() == 2 && s.shelf[0].name == "two.key" && s.shelf[1].path == "/a/one.pdf"
+        // The same file again only moves to the front.
+        event(mut s, "files:[\"/a/one.pdf\"]")
+        assert s.shelf.len() == 2 && s.shelf[0].name == "one.pdf"
+        let back = load_shelf("/shelf.json")
+        assert back.len() == 2 && back[0].path == "/a/one.pdf" && back[0].id != back[1].id
+        // Dragged out for good.
+        let id = s.shelf[0].id
+        event(mut s, "carried:${id}")
+        assert s.shelf.len() == 1 && load_shelf("/shelf.json").len() == 1
+    }
+}
+
+test "a drag that leaves again leaves nothing behind" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "drag:on")
+        event(mut s, "drag:off")
+        event(mut s, "leave")
+        assert s.phase is .Idle && !s.dragging && s.shelf.is_empty()
+        flip(mut s, 4)
+        event(mut s, "drag:on")
+        assert s.phase is .Idle
+    }
+}
+
+test "the shelf keeps the newest files when it is full" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        let paths: Vec<str> = []
+        for i in 0..30u64 { paths.push("/f/${i}.txt") }
+        add_files(mut s, paths)
+        assert s.shelf.len() == SHELF_CAP && s.shelf[0].name == "29.txt"
+    }
+}
+
+test "a level shows for a moment, unless the system keeps showing it" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = 1_000_000
+        event(mut s, "level:{\"kind\":\"volume\",\"value\":0.5,\"muted\":false}")
+        assert wing(s) is .Level && s.sound.volume == 0.5
+        s.ms += LEVEL_MS
+        assert wing(s) is .None
+        flip(mut s, 5)
+        event(mut s, "level:{\"kind\":\"volume\",\"value\":0.6,\"muted\":false}")
+        assert wing(s) is .None
+    }
+}
+
+test "a meeting shows from ten minutes before until it has begun" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.day = Day { access: 1, plans: [meeting(s.now.secs + 660)] }
+        assert wing(s) is .None
+        s.now.secs += 60
+        assert wing(s) is .Soon
+        s.now.secs += 659
+        assert wing(s) is .Soon
+        s.now.secs += 1
+        assert wing(s) is .None
+    }
+}
+
+test "today's list drops what is over and keeps what is due" {
+    let s = rested()
+    let now = s.now.secs
+    s.day.plans = [
+        Plan { id: "late", title: "Pay rent", start: now - 90_000, end: now - 90_000, todo: true },
+        Plan { id: "over", title: "Breakfast", start: now - 7_200, end: now - 3_600 },
+        Plan { id: "on", title: "Workshop", start: now - 600, end: now + 600 },
+        Plan { id: "next", title: "Call", start: now + 3_600, end: now + 5_400 },
+        Plan { id: "tomorrow", title: "Flight", start: now + 86_400, end: now + 90_000 },
+    ]
+    let list = agenda(s)
+    assert list.len() == 3 && s.day.plans[list[0]].id == "late" && s.day.plans[list[1]].id == "on" && s.day.plans[list[2]].id == "next"
+    assert after_today(s) == .Some(4)
+    assert plan_when(s.day.plans[2], s.now) == "now, until ${hm(now + 600, s.now)}"
+    assert plan_when(meeting(now + 480), s.now) == "in 8 min, at ${hm(now + 480, s.now)}"
+}
+
+test "the position runs while the track plays and stops at its end" {
+    let s = rested()
+    s.ms = 2_000_000
+    s.track = Track { playing: true, title: "Time", length: 100.0, at: 40.0, stamp: 1_990_000 }
+    assert position(s) == 50.0
+    s.track.playing = false
+    assert position(s) == 40.0
+    s.track.playing = true
+    s.ms += 600_000
+    assert position(s) == 100.0
+}
+
+test "the camera runs only while its picture is on screen" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "swipe:down")
+        s.side = .Mirror
+        sync_mirror(mut s)
+        assert s.mirror_on
+        event(mut s, "swipe:left")
+        assert !s.mirror_on
+        event(mut s, "swipe:right")
+        assert s.mirror_on
+        // Closing the notch also forgets the mirror, so it never starts by itself.
+        event(mut s, "leave")
+        assert !s.mirror_on && s.side is .Agenda
+    }
+}
+
+test "a refused camera explains itself" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        event(mut s, "nocamera")
+        assert s.phase is .Idle
+        event(mut s, "swipe:down")
+        s.side = .Mirror
+        event(mut s, "nocamera")
+        assert s.phase is .Notice && s.notice is .Camera && !s.mirror_on
+    }
+}
+
+test "settings from an older version keep their values and gain the new ones" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/old.json", "{\"onboarded\":true,\"music\":false,\"battery\":true,\"hotkey\":2,\"ignore\":[{\"bundle\":\"a\",\"app\":\"A\"}]}")?
+        let p = load_settings("/old.json")
+        assert p.onboarded && !p.music && p.hotkey == 2 && p.ignore.len() == 1
+        assert p.shelf && p.levels && p.calendar && p.hover && !p.reminders
+    }
+}
+
+test "every shape fits in its window" {
+    let s = rested()
+    let stage = stage_size(s.geo)
+    let phases: Vec<Phase> = [.Idle, .Swallowing, .Open, .Settings, .Onboarding, .Picking, .PickingApp, .Notice]
+    for i in 0..phases.len() {
+        s.phase = phases[i]
+        let z = shape_size(s)
+        assert z.w + 2.0 * FLARE <= stage.w && z.h + 10.0 <= stage.h
+    }
+}
+
+test "liquid stays within its swell" {
+    for i in 0..200u64 {
+        let y = swell(i.to_f32() * 7.0, i.to_f32() * 0.13, 3.0)
+        assert y <= 3.0 && y >= -3.0
     }
 }

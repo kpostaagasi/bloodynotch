@@ -1,0 +1,381 @@
+/// Everything the app knows, and the questions the view asks of it.
+namespace bloodynotch
+
+@derive(Copy, Eq, std.Show)
+pub enum Phase {
+    /// At rest in the notch.
+    Idle
+    /// Waiting for the window's snapshot.
+    Shooting
+    Swallowing
+    Picking
+    PickingApp
+    /// The pointer is on the notch: a page is showing.
+    Open
+    Settings
+    /// First run: three short welcome cards.
+    Onboarding
+    Spitting
+    Notice
+}
+
+@derive(Copy, Eq, std.Show)
+pub enum Page { Now, Hole, Shelf }
+
+/// What stands beside the player.
+@derive(Copy, Eq, std.Show)
+pub enum Side { Agenda, Outputs, Mirror }
+
+@derive(Copy, Eq)
+pub enum Notice { Access, Screen, FullScreen, NoWindow, Refused, KeyTaken, LoginFailed, Ignored, Camera }
+
+/// What the Mac is playing, whichever app it comes from.
+@derive(std.Json)
+pub struct Track {
+    pub playing: bool = false
+    pub title: str = ""
+    pub artist: str = ""
+    pub app: str = ""
+    /// Path of the app, for its icon.
+    pub path: str = ""
+    /// Seconds; 0 when the player does not say.
+    pub length: f64 = 0.0
+    /// Position in seconds at the moment `stamp`, in Unix milliseconds.
+    pub at: f64 = 0.0
+    pub stamp: i64 = 0
+    /// Number of the cover picture, 0 for none.
+    pub art: u64 = 0
+}
+
+/// The battery, as the Mac last reported it.
+@derive(std.Json)
+pub struct Power {
+    pub present: bool = false
+    pub pct: i64 = 0
+    pub charging: bool = false
+    pub plugged: bool = false
+}
+
+/// A level the user is changing with the keyboard: volume or brightness.
+@derive(std.Json)
+pub struct Level {
+    pub kind: str = "volume"
+    pub value: f64 = 0.0
+    pub muted: bool = false
+}
+
+@derive(std.Json)
+pub struct Output {
+    pub id: u64 = 0
+    pub name: str = ""
+    /// builtin, bluetooth, airplay, display or other.
+    pub kind: str = ""
+    pub current: bool = false
+}
+
+@derive(std.Json)
+pub struct Sound {
+    pub volume: f64 = 0.0
+    pub muted: bool = false
+    pub outputs: Vec<Output> = []
+}
+
+/// A calendar event, or a reminder when `todo` is set.
+@derive(std.Json)
+pub struct Plan {
+    pub id: str = ""
+    pub title: str = ""
+    pub start: i64 = 0
+    pub end: i64 = 0
+    pub all_day: bool = false
+    pub todo: bool = false
+    /// The calendar's own colour, 0xRRGGBB.
+    pub color: u64 = 0
+    /// Where to join, when the event holds a meeting link.
+    pub link: str = ""
+}
+
+@derive(std.Json)
+pub struct Day {
+    /// 0 never asked, 1 allowed, 2 refused.
+    pub access: u64 = 0
+    pub plans: Vec<Plan> = []
+}
+
+/// A file waiting on the shelf.
+@derive(std.Json)
+pub struct Filed {
+    pub id: u64 = 0
+    pub path: str = ""
+    pub name: str = ""
+}
+
+pub struct Thumb { pub id: u64, pub img: ui.ImageId }
+
+/// An app whose windows are never touched.
+@derive(std.Json)
+pub struct Ignored {
+    pub bundle: str = ""
+    pub app: str = ""
+    pub path: str = ""
+}
+
+/// Preferences kept in settings.json.
+@derive(std.Json)
+pub struct Settings {
+    pub onboarded: bool = false
+    pub music: bool = true
+    pub battery: bool = true
+    pub calendar: bool = true
+    pub reminders: bool = false
+    pub shelf: bool = true
+    /// Volume and brightness show in the notch instead of the system's own panel.
+    pub levels: bool = true
+    pub devices: bool = true
+    pub swipes: bool = true
+    /// Open when the pointer rests on the notch; otherwise a click opens it.
+    pub hover: bool = true
+    /// Index into the bridge's swallow shortcut presets.
+    pub hotkey: u64 = 0
+    pub ignore: Vec<Ignored> = []
+}
+
+pub struct State {
+    pub geo: Geometry = Geometry {}
+    pub phase: Phase = .Idle
+    /// The phase before this one, still fading out.
+    pub was: Phase = .Idle
+    pub page: Page = .Now
+    pub side: Side = .Agenda
+    pub items: Vec<Item> = []
+    /// The window being swallowed, scheduled or returned.
+    pub cur: Item = Item { win: Win {} }
+    /// The rest of the batch being swallowed, after `cur`.
+    pub pending: Vec<Item> = []
+    pub batch_seq: u64 = 1
+    /// Minutes of the focus session being started; 0 means ask.
+    pub asks: i64 = 0
+    /// Minutes of the focus session that is running, for the gauge.
+    pub focus_min: i64 = 25
+    /// Windows on their way out, first first.
+    pub queue: Vec<u64> = []
+    pub apps: Vec<App> = []
+    pub notice: Notice = .Access
+    pub now: Now = Now {}
+    /// Unix milliseconds.
+    pub ms: i64 = 0
+    /// Seconds of animation time.
+    pub t: f32 = 0.0
+    /// When an unanswered picker or a notice closes, in Unix seconds.
+    pub closes: i64 = 0
+    /// The snapshot permission is asked for once per run.
+    pub asked_screen: bool = false
+    pub fd: i32 = -1
+
+    pub track: Track = Track {}
+    pub art: ui.ImageId = ui.ImageId.none()
+    /// Number of the cover that `art` holds, and of the one waiting to be taken.
+    pub art_have: u64 = 0
+    pub art_due: u64 = 0
+    pub power: Power = Power {}
+    pub power_seen: bool = false
+    pub level: Level = Level {}
+    /// The level shows until this moment, in Unix milliseconds.
+    pub level_until: i64 = 0
+    pub sound: Sound = Sound {}
+    pub day: Day = Day {}
+    pub shelf: Vec<Filed> = []
+    pub shelf_seq: u64 = 1
+    pub thumbs: Vec<Thumb> = []
+    /// Pictures the bridge has ready and the window still has to take.
+    pub thumbs_due: Vec<u64> = []
+    /// A file is being dragged near the notch.
+    pub dragging: bool = false
+    /// It is over the shelf.
+    pub over: bool = false
+    pub awake: bool = false
+    pub mirror_on: bool = false
+    /// Size of the pointer-sensitive area the bridge was last given.
+    pub area: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+
+    /// A short message in the wings, such as the charge after plugging in. Unix seconds.
+    pub flash_until: i64 = 0
+    pub flash_icon: str = ""
+    pub flash_text: str = ""
+    /// One line under the notch: a new track, a new audio device. Unix milliseconds.
+    pub peek_until: i64 = 0
+    pub peek_icon: str = ""
+    pub peek_text: str = ""
+    pub peek_sub: str = ""
+
+    pub login: bool = false
+    pub settings: Settings = Settings {}
+    pub file: str = ""
+    pub sfile: str = ""
+    pub shelf_file: str = ""
+    /// Settings section: 0 general, 1 features, 2 shortcuts, 3 ignored, 4 about.
+    pub stab: u64 = 0
+    /// Onboarding card: 0, 1, 2.
+    pub step: u64 = 0
+    pub picking_ignore: bool = false
+    /// Last permissions read, for the onboarding card.
+    pub perms: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    /// The bridge has events waiting.
+    Wake
+    Tick
+    Frame
+    Pick { n: u64 }
+    Cancel
+    /// Bring this window back now.
+    Call { wid: u64 }
+    /// Swallow every window.
+    Crunch
+    /// Swallow every window and bring them back in this many minutes.
+    Focus { minutes: u64 }
+    /// End the focus session: everything comes back.
+    Unfocus
+    /// 0 play/pause, 1 next, 2 previous.
+    Media { cmd: u64 }
+    /// Jump to this many thousandths of the track.
+    Seek { to: u64 }
+    /// Set the volume in thousandths.
+    Loud { to: u64 }
+    /// Play through this device.
+    Route { id: u64 }
+    Turn { page: Page }
+    Beside { side: Side }
+    Awake
+    /// Open the meeting link of plan `n`.
+    Join { n: u64 }
+    /// Tick off reminder `n`.
+    Tickoff { n: u64 }
+    AllowDay
+    OpenFile { id: u64 }
+    CarryFile { id: u64 }
+    DropFile { id: u64 }
+    AirDrop
+    ClearShelf
+    Login
+    /// Open the settings, or go back to the page.
+    Settings
+    SetTab { n: u64 }
+    /// Flip preference `which`; see `flip`.
+    Flip { which: u64 }
+    /// Try the next swallow shortcut preset.
+    CycleHotkey
+    /// Forget an ignored app by index.
+    Unignore { n: u64 }
+    /// Pick an app to ignore.
+    AddIgnore
+    /// Next onboarding card, or finish.
+    Next
+    /// Leave onboarding early.
+    Finish
+    Grant
+    /// Open the project page.
+    Home
+    Quit
+}
+
+pub fn index_of(items: Vec<Item>, wid: u64) -> Option<u64> { items.find_index { it => it.win.wid == wid } }
+
+/// How many windows the current batch holds.
+pub fn batch_len(s: State) -> u64 {
+    if s.cur.batch == 0 { return 1 }
+    let n: u64 = 0
+    for it in s.items { if it.batch == s.cur.batch { n += 1 } }
+    if n == 0 { 1 } else { n }
+}
+
+/// When the running focus session ends, 0 when none runs.
+pub fn focus_end(s: State) -> i64 {
+    let top: i64 = 0
+    for it in s.items { if it.focus && it.at > top { top = it.at } }
+    if top <= s.now.secs { 0 } else { top }
+}
+
+/// Seconds left in the running focus session, 0 when none.
+pub fn focus_left(s: State) -> i64 {
+    let end = focus_end(s)
+    if end == 0 { 0 } else { end - s.now.secs }
+}
+
+/// The next moment a window comes back by the clock, 0 when none is set.
+pub fn next_due(s: State) -> i64 {
+    let best: i64 = 0
+    for it in s.items { if it.at > 0 && (best == 0 || it.at < best) { best = it.at } }
+    best
+}
+
+/// Where the track is now, in seconds.
+pub fn position(s: State) -> f64 {
+    let t = s.track
+    let ran = if t.playing && t.stamp > 0 && s.ms > t.stamp { (s.ms - t.stamp).to_f64() / 1000.0 } else { 0.0 }
+    let at = t.at + ran
+    if t.length > 0.0 && at > t.length { t.length } else { at }
+}
+
+/// An event that starts within the next ten minutes, or one that started in the last minute.
+pub fn soon(s: State) -> Option<u64> {
+    if !s.settings.calendar { return .None }
+    for i in 0..s.day.plans.len() {
+        let p = s.day.plans[i]
+        if !p.all_day && !p.todo && p.start - s.now.secs <= 600 && s.now.secs - p.start < 60 { return .Some(i) }
+    }
+    .None
+}
+
+/// What is left of today, in order: running and coming events, then open reminders.
+pub fn agenda(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let today = day_of(s.now.secs, s.now)
+    for i in 0..s.day.plans.len() {
+        let p = s.day.plans[i]
+        if p.todo { if day_of(p.start, s.now) <= today { out.push(i) } }
+        else if p.end > s.now.secs && day_of(p.start, s.now) <= today { out.push(i) }
+    }
+    out
+}
+
+/// The first event after today, for an empty day.
+pub fn after_today(s: State) -> Option<u64> {
+    let today = day_of(s.now.secs, s.now)
+    for i in 0..s.day.plans.len() {
+        let p = s.day.plans[i]
+        if !p.todo && day_of(p.start, s.now) > today { return .Some(i) }
+    }
+    .None
+}
+
+pub fn showing_level(s: State) -> bool { s.ms < s.level_until }
+pub fn flashing(s: State) -> bool { s.now.secs < s.flash_until }
+pub fn peeking(s: State) -> bool { s.ms < s.peek_until }
+
+/// Whether something is moving, so the panel needs a frame at a time.
+pub fn alive(s: State) -> bool {
+    match s.phase {
+        .Shooting | .Swallowing | .Spitting => true
+        .Open => s.page is .Hole || s.dragging || (s.page is .Now && s.track.playing) || showing_level(s)
+        .Onboarding => true
+        .Idle => showing_level(s) || peeking(s)
+        _ => false
+    }
+}
+
+/// Swallow shortcut presets; index matches the bridge's `hotkeys`.
+pub fn hotkey_names() -> Vec<str> { ["⌃⌥K", "⌃⌥H", "⌃⌥Space", "⌥⌘K"] }
+
+pub fn hotkey_name(idx: u64) -> str {
+    let names = hotkey_names()
+    if idx < names.len() { names[idx].clone() } else { names[0].clone() }
+}
+
+/// Whether windows from this bundle stay out of the hole.
+pub fn is_ignored(settings: Settings, bundle: str) -> bool {
+    for g in settings.ignore { if g.bundle == bundle { return true } }
+    false
+}

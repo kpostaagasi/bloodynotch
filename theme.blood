@@ -1,0 +1,114 @@
+/// Colours, type and the shared controls. Black is the hardware, cream is text, red is alive.
+namespace bloodynotch
+
+const PI: f32 = 3.1415927
+const TAU: f32 = 6.2831855
+
+/// The bundled display face, used for numbers only.
+const FACE_ANTON: u8 = ui.FACE_USER
+
+priv fn black() -> ui.Color { ui.Color.srgb(0u8, 0u8, 0u8, 1.0) }
+priv fn cream(a: f32) -> ui.Color { ui.Color.srgb(243u8, 239u8, 230u8, a) }
+priv fn blood(a: f32) -> ui.Color { ui.Color.srgb(220u8, 31u8, 58u8, a) }
+/// Fresh from the artery: hover and warnings.
+priv fn fresh(a: f32) -> ui.Color { ui.Color.srgb(255u8, 66u8, 84u8, a) }
+/// Already drying: the wave behind the wave.
+priv fn clot(a: f32) -> ui.Color { ui.Color.srgb(122u8, 14u8, 34u8, a) }
+
+/// Cream over black, opaque.
+priv fn surf(t: f32) -> ui.Color { ui.Color.over_srgb(black(), cream(1.0), t) }
+/// Blood over black, opaque.
+priv fn stain(t: f32) -> ui.Color { ui.Color.over_srgb(black(), blood(1.0), t) }
+
+priv fn ink() -> ui.Color { cream(1.0) }
+priv fn ink_2() -> ui.Color { surf(0.62) }
+priv fn ink_3() -> ui.Color { surf(0.44) }
+
+priv fn font(pt: f32, face: u8 = ui.FACE_REGULAR) -> ui.Font { ui.Font { size_pt: pt, face } }
+
+priv fn text_st(color: ui.Color, f: ui.Font, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: f })
+}
+
+/// Text centred on its capital letters, for lines beside icons and inside buttons.
+priv fn cap_st(color: ui.Color, f: ui.Font, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: f, text_trim: ui.TextTrim.Cap })
+}
+
+priv fn number(pt: f32) -> ui.Font { ui.Font { size_pt: pt, face: FACE_ANTON } }
+
+/// How many letters `s` has.
+priv fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() { if s.is_char_boundary(i) { n += 1 } }
+    n
+}
+
+/// `s` cut to fit `w` points, with an ellipsis when something is missing.
+priv fn fit(s: str, f: ui.Font, w: f32, mut v: ui.View<Msg>) -> str {
+    if v.measure_text(s, f) <= w { return s.clone() }
+    let lo: u64 = 0
+    let hi = letters(s)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if v.measure_text(short(s, mid), f) <= w { lo = mid } else { hi = mid - 1 }
+    }
+    short(s, lo)
+}
+
+/// A line of text no wider than `w`.
+priv fn line(key: str, s: str, w: f32, color: ui.Color, f: ui.Font, mut v: ui.View<Msg>) {
+    let shown = fit(s, f, w, mut v)
+    let st = text_st(color, f, mut v)
+    v.text(key, shown, st)
+}
+
+priv fn symbol(key: str, name: str, side: f32, color: ui.Color, mut v: ui.View<Msg>) {
+    v.icon(key, name, ui.Size { w: side, h: side }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.Color { color } })
+}
+
+priv fn app_icon(key: str, path: str, side: f32, mut v: ui.View<Msg>) {
+    v.icon(key, path, ui.Size { w: side, h: side }, ui.IconSpec { kind: ui.IconKind.File, tint: ui.IconTint.Native { alpha: 1.0 } })
+}
+
+@derive(Copy, Eq)
+priv enum Tone { Quiet, Red, Ghost, Cream }
+
+/// A capsule button. `Red` is for the one thing most people came to do; `Cream` does that job on blood.
+priv fn pill(key: str, icon: str, label: str, tone: Tone, move msg: Msg, mut v: ui.View<Msg>) {
+    let (bg, hot, down) = match tone {
+        .Red => (blood(1.0), fresh(1.0), clot(1.0))
+        .Quiet => (surf(0.11), surf(0.19), surf(0.26))
+        .Ghost => (ui.Color.clear(), cream(0.13), cream(0.2))
+        .Cream => (surf(0.94), ink(), surf(0.8))
+    }
+    let fg = match tone { .Red | .Ghost => ink(), .Quiet => surf(0.88), .Cream => black() }
+    let hot_fg = if tone is .Cream { black() } else { ink() }
+    let box_st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(hot), pressed_bg: .Some(down), corners: ui.CornerShape.Capsule })
+    let ink_st = v.style(ui.Style { color: .Some(fg), hover_color: .Some(hot_fg), font: font(11.5, ui.FACE_SEMIBOLD), text_trim: ui.TextTrim.Cap, inherit_hover: true })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets.xy(if label.is_empty() { 7.5 } else { 11.0 }, 0.0), style: box_st }) { mut v =>
+        v.on_click(move msg)
+        if !icon.is_empty() { v.icon_styled("i", icon, ui.Size { w: 11.0, h: 11.0 }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, ink_st) }
+        if !label.is_empty() { v.text("l", label, ink_st) }
+    }
+}
+
+/// A round icon button. `on` keeps it red.
+priv fn dot_button(key: str, icon: str, side: f32, glyph: f32, on: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    let box_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(surf(0.14)), pressed_bg: .Some(surf(0.24)), corners: ui.CornerShape.Circle })
+    let ink_st = v.style(ui.Style { color: .Some(if on { fresh(1.0) } else { surf(0.66) }), hover_color: .Some(if on { fresh(1.0) } else { ink() }), inherit_hover: true })
+    v.row(key, ui.Box { w: .Fixed { pt: side }, h: .Fixed { pt: side }, align: .Center, justify: .Center, style: box_st }) { mut v =>
+        v.on_click(move msg)
+        v.icon_styled("i", icon, ui.Size { w: glyph, h: glyph }, ui.IconSpec { kind: ui.IconKind.Symbol, weight: 2u8, tint: ui.IconTint.StyleInk }, ink_st)
+    }
+}
+
+/// A capsule switch; the track fills with blood as the knob slides.
+priv fn switch_ctl(key: str, on: bool, mut v: ui.View<Msg>) {
+    let k = v.spring("sw_${key}", if on { 1.0 } else { 0.0 }, motion.SWIFT)
+    v.canvas_static("sw_${key}", ui.Size { w: 34.0, h: 20.0 }) { mut c =>
+        c.line(ui.canvas.Pt.new(10.0, 10.0), ui.canvas.Pt.new(24.0, 10.0), ui.canvas.StrokeStyle { width: 20.0, ink: ui.Color.mix_srgb(surf(0.2), blood(1.0), k), caps: ui.CAP_ROUND })
+        // A stroke of twice the radius fills the disc: radius 8, 2 pt inside the track.
+        c.arc(ui.canvas.Pt.new(10.0 + 14.0 * k, 10.0), 4.0, 0.0, TAU, ui.canvas.StrokeStyle { width: 8.0, ink: ink() })
+    }
+}

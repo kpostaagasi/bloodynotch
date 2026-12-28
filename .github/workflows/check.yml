@@ -2,7 +2,7 @@ name: check
 
 on:
   push:
-    branches: [main]
+    branches: [main, blood-theme]
   pull_request:
   workflow_dispatch:
 
@@ -40,7 +40,5 @@ jobs:
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
-      - name: Build
-        run: |
-          mkdir -p build
-          blood build bloodynotch.main --release -o build/bloodynotch
+      - name: Build the app
+        run: ./tools/bundle.sh build/BloodyNotch.app --release

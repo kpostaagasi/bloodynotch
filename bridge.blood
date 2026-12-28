@@ -32,6 +32,13 @@ pub service Mac {
     fn chime()
     fn login_at_start(on: u64) -> u64
     fn login_wanted() -> u64
+    /// Everything with a name and one argument: "seek", "volume", "output", "open", "thumb", "carry",
+    /// "forget", "airdrop", "awake", "mirror", "askday", "done", and "run" with the parts to keep running.
+    fn send(cmd: [u8], arg: [u8]) -> u64
+    /// Pixels of a picture the bridge announced: 0 for the cover, a file's number for its preview.
+    fn picture(id: u64, mut out: [u8]) -> u64
+    /// Path of a file inside the app.
+    fn resource(name: [u8], mut out: [u8]) -> u64
 }
 
 /// The C functions behind `Mac.Live`.
@@ -64,6 +71,9 @@ pub extern service Bridge {
     fn chime() = "nt_chime"
     fn login_at_start(on: u64) -> u64 = "nt_login_at_start"
     fn login_wanted() -> u64 = "nt_login_wanted"
+    fn send(cmd: [u8], arg: [u8]) -> u64 = "nt_send"
+    fn picture(id: u64, mut out: [u8]) -> u64 = "nt_picture"
+    fn resource(name: [u8], mut out: [u8]) -> u64 = "nt_resource"
 }
 
 pub layer Mac.Live: Mac needs { Bridge } {
@@ -95,10 +105,13 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn chime() { Bridge.chime() }
     fn login_at_start(on: u64) -> u64 { Bridge.login_at_start(on) }
     fn login_wanted() -> u64 { Bridge.login_wanted() }
+    fn send(cmd: [u8], arg: [u8]) -> u64 { Bridge.send(cmd, arg) }
+    fn picture(id: u64, mut out: [u8]) -> u64 { Bridge.picture(id, mut out) }
+    fn resource(name: [u8], mut out: [u8]) -> u64 { Bridge.resource(name, mut out) }
 }
 
 /// Room for one JSON answer or event.
-const TEXT_CAP: u64 = 32_768
+const TEXT_CAP: u64 = 65_536
 
 /// Runs `fill` over a scratch buffer and returns what it wrote as text.
 priv fn text_from(fill: |mut [u8]| -> u64) -> str {
@@ -115,6 +128,18 @@ pub fn next_event() -> str needs { Mac } { text_from { mut d => Mac.next_event(m
 pub fn focused_window() -> str needs { Mac } { text_from { mut d => Mac.focused_window(mut d) } }
 pub fn all_windows() -> str needs { Mac } { text_from { mut d => Mac.all_windows(mut d) } }
 pub fn recent_apps() -> str needs { Mac } { text_from { mut d => Mac.recent_apps(mut d) } }
+pub fn resource(name: str) -> str needs { Mac } { text_from { mut d => Mac.resource(name, mut d) } }
+
+/// A square picture of `side` pixels as RGBA, when the bridge has it.
+pub fn picture(id: u64, side: u64) -> Option<buf<u8>> needs { Mac } {
+    let size = side * side * 4
+    let b = std.buf.filled<u8>(size, 0u8)
+    let ok = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut b, 0, size)
+        Mac.picture(id, mut dst)
+    }
+    if ok == 1 { .Some(b) } else { .None }
+}
 
 /// Where the notch is, in points with y running down.
 @derive(Copy)

@@ -1,0 +1,136 @@
+/// The one material in the app. Pools, drips, veins and drops; all of it moves only when
+/// something is alive.
+///
+/// Shapes are built from overlapping strokes rather than touching triangles: two smoothed edges
+/// that merely meet let the background shine through as a hairline.
+namespace bloodynotch
+
+priv fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+priv fn stroke(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND } }
+priv fn flat(width: f32, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink, caps: 0u32 } }
+
+/// How far the surface stands above rest at `x`, `t` seconds in.
+pub fn swell(x: f32, t: f32, amp: f32) -> f32 {
+    amp * (0.62 * std.f32.sin(x * 0.030 + t * 1.7) + 0.38 * std.f32.sin(x * 0.067 - t * 2.3))
+}
+
+/// Liquid from the surface at `level` down to `h`.
+priv fn paint_pool(mut c: ui.canvas.Ctx, w: f32, h: f32, level: f32, t: f32, amp: f32, shift: f32, ink: ui.Color) {
+    // Below every trough it is one plain slab.
+    let top = level + amp + 3.0
+    if top < h { c.line(pt(-1.0, (top + h + 1.0) / 2.0), pt(w + 1.0, (top + h + 1.0) / 2.0), flat(h + 1.0 - top, ink)) }
+    let half = amp + 3.0
+    let step: f32 = 9.0
+    let x: f32 = -step
+    while x < w {
+        let y0 = level + swell(x + shift, t, amp) + half
+        let y1 = level + swell(x + step + shift, t, amp) + half
+        c.line(pt(x, y0), pt(x + step, y1), stroke(2.0 * half, ink))
+        x += step
+    }
+}
+
+/// Blood hanging from the top edge of the screen, one drip per band. `power` 0 lets them dry.
+priv fn paint_drips(mut c: ui.canvas.Ctx, cx: f32, n: u64, gap: f32, reach: f32, t: f32, power: f32) {
+    let first = cx - gap * (n - 1).to_f32() / 2.0
+    for i in 0..n {
+        let f = i.to_f32()
+        let a = std.f32.abs(std.f32.sin(t * (2.6 + f * 0.43) + f * 1.9))
+        let b = std.f32.abs(std.f32.sin(t * (4.7 - f * 0.39) + f * 0.8))
+        let len = 3.0 + (reach - 3.0) * (0.1 + 0.9 * (0.65 * a + 0.35 * b)) * power
+        c.line(pt(first + f * gap, -4.0), pt(first + f * gap, len), stroke(3.2, blood(1.0)))
+    }
+}
+
+/// A line of blood from `x0` to `x1`. The part before `frac` is full; it waves by `alive`.
+priv fn paint_vein(mut c: ui.canvas.Ctx, x0: f32, x1: f32, y: f32, frac: f32, t: f32, alive: f32, width: f32) {
+    let cut = x0 + (x1 - x0) * frac
+    if cut < x1 { c.line(pt(cut, y), pt(x1, y), stroke(width, surf(0.2))) }
+    if frac <= 0.0 { return }
+    let amp = 2.6 * alive
+    if amp < 0.05 { c.line(pt(x0, y), pt(cut, y), stroke(width, blood(1.0))); return }
+    let step: f32 = 3.0
+    let x = x0
+    while x < cut {
+        let to = std.num.min(x + step, cut)
+        c.line(pt(x, y + ripple(x, x0, cut, t, amp)), pt(to, y + ripple(to, x0, cut, t, amp)), stroke(width, blood(1.0)))
+        x += step
+    }
+}
+
+/// The wave of a vein: it drifts along the line and lies still at both ends.
+priv fn ripple(x: f32, x0: f32, x1: f32, t: f32, amp: f32) -> f32 {
+    let near = std.num.min(x - x0, x1 - x) / 10.0
+    amp * ui.clamp01(near) * std.f32.sin(x * 0.285 - t * 4.6)
+}
+
+/// Height of a drop as a multiple of its round part's radius, as in Blood's own mark.
+const DROP_TALL: f32 = 2.9
+
+/// A drop with its tip at `top`, filled from the bottom to `level` (0..1).
+priv fn paint_drop(mut c: ui.canvas.Ctx, cx: f32, top: f32, h: f32, level: f32, full: ui.Color, empty: ui.Color) {
+    let k = ui.clamp01(level)
+    if k < 1.0 { drop_shape(mut c, cx, top, h, empty) }
+    if k <= 0.0 { return }
+    if k < 1.0 { c.set_clip(ui.Rect { x: cx - h, y: top + h * (1.0 - k), w: 2.0 * h, h: h * k + 2.0 }) }
+    drop_shape(mut c, cx, top, h, full)
+    c.clear_clip()
+}
+
+priv fn drop_shape(mut c: ui.canvas.Ctx, cx: f32, top: f32, h: f32, ink: ui.Color) {
+    let r = h / DROP_TALL
+    let cy = top + h - r
+    c.arc(pt(cx, cy), r / 2.0, 0.0, TAU, flat(r, ink))
+    // From the tip each side leans out and arrives upright at the round part's widest line.
+    let n: u64 = 12
+    let low = pt(cx, cy + r * 0.3)
+    let edge = stroke(std.num.min(1.0, r * 0.2), ink)
+    for side in 0..2u64 {
+        let dir: f32 = if side == 0 { 1.0 } else { -1.0 }
+        for i in 0..n {
+            let p = flank(cx, top, cy, r * dir, i.to_f32() / n.to_f32())
+            let q = flank(cx, top, cy, r * dir, (i + 1).to_f32() / n.to_f32())
+            // Two fans from different points, so neither shows the other's joints.
+            c.tri_solid(pt(cx, cy), p, q, ink, 0u32)
+            c.tri_solid(low, p, q, ink, 0u32)
+            c.line(p, q, edge)
+        }
+    }
+    c.line(pt(cx, top + 1.0), pt(cx, cy), stroke(std.num.min(1.2, r * 0.25), ink))
+}
+
+/// The side of a drop at `u`, 0 at the tip and 1 at its widest line.
+priv fn flank(cx: f32, top: f32, cy: f32, r: f32, u: f32) -> ui.canvas.Pt {
+    let v = 1.0 - u
+    let tall = cy - top
+    pt(cx + r * (3.0 * v * u * u + u * u * u) * 0.985, top + 0.5 + (tall - 0.5) * (3.0 * v * u * u * 0.64 + u * u * u))
+}
+
+/// The concave corner where something hanging from the screen edge meets it. `x` is the side of
+/// the hanging body, `left` which side that is, `r` how far the corner flows out.
+priv fn paint_shoulder(mut c: ui.canvas.Ctx, x: f32, r: f32, left: bool, ink: ui.Color) {
+    // What a circle leaves of the square it sits in, plus a point of overlap with the body.
+    let cx = if left { x - r } else { x + r }
+    let from = if left { -PI * 0.56 } else { -PI * 1.06 }
+    c.set_clip(ui.Rect { x: if left { cx } else { x - 1.0 }, y: 0.0, w: r + 1.0, h: r })
+    c.arc(pt(cx, r), r * 1.25, from, from + PI * 0.62, flat(r * 0.5, ink))
+    c.clear_clip()
+}
+
+/// The mark over the active tab: blood hanging from the screen edge. Between two tabs it reaches
+/// from `a` to `b` and gets thinner, since there is no more of it than before.
+priv fn paint_mark(mut c: ui.canvas.Ctx, a: f32, b: f32, k: f32) {
+    if k < 0.02 { return }
+    let lo = std.num.min(a, b)
+    let hi = std.num.max(a, b)
+    let r: f32 = 2.5
+    let deep = (5.4 - 4.4 * ui.clamp01((hi - lo) / 40.0)) * k
+    let ink = blood(1.0)
+    c.line(pt(lo, -5.0), pt(lo, deep), stroke(2.0 * r, ink))
+    if hi - lo > 0.3 {
+        c.line(pt(hi, -5.0), pt(hi, deep), stroke(2.0 * r, ink))
+        c.line(pt(lo, (deep + r) / 2.0), pt(hi, (deep + r) / 2.0), flat(deep + r, ink))
+    }
+    paint_shoulder(mut c, lo - r, 4.0 * k, true, ink)
+    paint_shoulder(mut c, hi + r, 4.0 * k, false, ink)
+}

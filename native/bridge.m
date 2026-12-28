@@ -1,11 +1,12 @@
 // macOS bridge for BloodyNotch: everything Blood cannot reach by itself.
-// Other apps' windows (Accessibility), window snapshots (ScreenCaptureKit), global keys,
-// and the full-screen overlay that plays the mesh animation Blood computes.
+// This file holds other apps' windows (Accessibility), window snapshots (ScreenCaptureKit), global
+// keys, the pointer over the notch, and the full-screen overlay that plays the mesh animation Blood
+// computes. Its neighbours: media.m, sound.m, day.m, shelf.m and mirror.m.
 //
 // Threading: every exported function runs on the main thread, which is also Blood's UI thread.
 // Events travel to Blood through a queue plus one byte on a pipe that Blood's runner watches.
 
-#import <AppKit/AppKit.h>
+#import "nt.h"
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 #import <CoreServices/CoreServices.h>
@@ -14,7 +15,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
-#import <IOKit/hidsystem/ev_keymap.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <ServiceManagement/ServiceManagement.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -27,7 +28,7 @@ extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *out);
 static int g_pipe[2] = { -1, -1 };
 static NSMutableArray<NSString *> *g_events;
 
-static void push_event(NSString *event) {
+void push_event(NSString *event) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ push_event(event); });
         return;
@@ -49,7 +50,7 @@ static NSString *text_in(const uint8_t *bytes, size_t len) {
     return s ?: @"";
 }
 
-static NSString *json_text(id object) {
+NSString *json_text(id object) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
 }
@@ -69,7 +70,7 @@ uint64_t nt_next_event(uint8_t *out, size_t cap) {
 
 /// The screen the notch lives on: the one under the pointer, so the hole follows the user
 /// across displays. Falls back to a notched screen, then the main one.
-static NSScreen *notch_screen(void) {
+NSScreen *notch_screen(void) {
     NSPoint m = NSEvent.mouseLocation;
     for (NSScreen *s in NSScreen.screens) if (NSPointInRect(m, s.frame)) return s;
     for (NSScreen *s in NSScreen.screens) if (s.safeAreaInsets.top > 0) return s;
@@ -115,10 +116,12 @@ static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *ctx) {
     return noErr;
 }
 
-/// While the picker is up, 1-9 and Esc go to it without taking focus from the user's app.
-void nt_picker_keys(uint64_t on) {
+/// Keys that reach the panel without taking focus from the user's app: 0 none, 1 the digits and Esc,
+/// 2 Esc alone.
+void nt_picker_keys(uint64_t mode) {
     static const UInt32 codes[9] = { kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9 };
     for (int i = 0; i < 10; i++) {
+        BOOL on = mode == 1 || (mode == 2 && i == 9);
         if (on && !g_picker_keys[i]) {
             EventHotKeyID hk = { 'KDLK', i < 9 ? (UInt32)(i + 1) : KEY_ESC };
             RegisterEventHotKey(i < 9 ? codes[i] : kVK_Escape, 0, hk, GetApplicationEventTarget(), 0, &g_picker_keys[i]);
@@ -138,14 +141,65 @@ float nt_idle_seconds(void) {
 
 // ---------------------------------------------------------------- pointer over the notch
 
-static CGRect g_hot;      // bottom-left coordinates, as NSEvent reports them
-static BOOL g_inside;
+/// How long the pointer rests on the notch before it opens, and may be gone before it closes.
+static const int64_t REST_MS = 130, GRACE_MS = 160;
+/// How far two fingers travel to count as a swipe, in points.
+static const CGFloat SWIPE = 26;
 
+static CGRect g_hot;      // bottom-left coordinates, as NSEvent reports them
+static BOOL g_inside;     // what Blood was last told
+static BOOL g_was_in;     // where the pointer was at the last look
+static unsigned g_turn;
+static BOOL g_open;       // the panel takes clicks
+static BOOL g_hover = YES, g_swipes = YES;
+
+static BOOL pointer_in(void) { return CGRectContainsPoint(g_hot, NSEvent.mouseLocation); }
+
+static void tap_back(void) { [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:NSHapticFeedbackPatternAlignment performanceTime:NSHapticFeedbackPerformanceTimeNow]; }
+
+/// Tells Blood when the pointer has settled on the notch or really left it.
 static void check_pointer(void) {
-    BOOL inside = CGRectContainsPoint(g_hot, NSEvent.mouseLocation);
-    if (inside == g_inside) return;
-    g_inside = inside;
-    push_event(inside ? @"enter" : @"leave");
+    BOOL in = pointer_in();
+    if (in == g_was_in) return;
+    g_was_in = in;
+    unsigned turn = ++g_turn;
+    if (in == g_inside) return;
+    // Opening is only for a free hand: a button held down belongs to another app.
+    if (in && !g_open && (!g_hover || NSEvent.pressedMouseButtons)) return;
+    int64_t wait = in ? (g_open ? 0 : REST_MS) : GRACE_MS;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (turn != g_turn || pointer_in() != in) return;
+        g_inside = in;
+        if (in && !g_open) tap_back();
+        push_event(in ? @"enter" : @"leave");
+    });
+}
+
+/// With hovering off, a click on the notch opens it.
+static void check_click(void) {
+    if (g_hover || g_open || !pointer_in()) return;
+    g_inside = YES;
+    tap_back();
+    push_event(@"enter");
+}
+
+/// Two fingers over the notch. Directions are those of the fingers, whatever the scroll setting.
+static void check_swipe(NSEvent *e) {
+    static CGFloat x, y;
+    static BOOL done;
+    if (!g_swipes || e.momentumPhase != NSEventPhaseNone) return;
+    if (e.phase == NSEventPhaseBegan || e.phase == NSEventPhaseMayBegin) { x = y = 0; done = NO; }
+    if (done || e.phase != NSEventPhaseChanged || !pointer_in()) return;
+    CGFloat sign = e.directionInvertedFromDevice ? 1 : -1;
+    x += sign * e.scrollingDeltaX;
+    y += sign * e.scrollingDeltaY;
+    if (MAX(fabs(x), fabs(y)) < SWIPE) return;
+    done = YES;
+    BOOL side = fabs(x) > fabs(y);
+    if (side && !g_open) return;
+    if (!side && y > 0) g_inside = YES;
+    tap_back();
+    push_event(side ? (x < 0 ? @"swipe:left" : @"swipe:right") : (y > 0 ? @"swipe:down" : @"swipe:up"));
 }
 
 /// Sets the area (y down) whose crossing sends `enter` and `leave`.
@@ -216,9 +270,15 @@ int32_t nt_start(void) {
         dispatch_resume(sources[i]);
     }
 
-    NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged;
-    g_monitors[0] = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e) { (void)e; check_pointer(); check_screen(); }];
-    g_monitors[1] = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e) { check_pointer(); check_screen(); return e; }];
+    NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseDown | NSEventMaskScrollWheel;
+    void (^seen)(NSEvent *) = ^(NSEvent *e) {
+        if (e.type == NSEventTypeScrollWheel) { check_swipe(e); return; }
+        if (e.type == NSEventTypeLeftMouseDown) { check_click(); return; }
+        check_pointer();
+        check_screen();
+    };
+    g_monitors[0] = [NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:seen];
+    g_monitors[1] = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e) { seen(e); return e; }];
 
     NSNotificationCenter *nc = NSWorkspace.sharedWorkspace.notificationCenter;
     void (^app_event)(NSNotification *) = ^(NSNotification *n) {
@@ -230,21 +290,6 @@ int32_t nt_start(void) {
     [nc addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; push_event(@"wake"); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *n) { (void)n; push_event(@"screen"); }];
-    // Music: the system players announce every change on the distributed notification center.
-    NSDistributedNotificationCenter *dnc = NSDistributedNotificationCenter.defaultCenter;
-    void (^music)(NSNotification *) = ^(NSNotification *n) {
-        NSDictionary *u = [n.userInfo isKindOfClass:NSDictionary.class] ? n.userInfo : @{};
-        NSString *state = [u[@"Player State"] isKindOfClass:NSString.class] ? u[@"Player State"] : @"";
-        if (state.length == 0) return;
-        NSString *name = [u[@"Name"] isKindOfClass:NSString.class] ? u[@"Name"] : @"";
-        NSString *artist = [u[@"Artist"] isKindOfClass:NSString.class] ? u[@"Artist"] : @"";
-        NSString *who = [n.name hasPrefix:@"com.spotify"] ? @"Spotify" : @"Music";
-        NSDictionary *d = @{ @"playing": @([state isEqualToString:@"Playing"]), @"title": name, @"artist": artist, @"app": who };
-        push_event([@"music:" stringByAppendingString:json_text(d)]);
-    };
-    for (NSString *note in @[ @"com.apple.iTunes.playerInfo", @"com.apple.Music.playerInfo", @"com.spotify.client.PlaybackStateChanged" ])
-        [dnc addObserverForName:note object:nil queue:NSOperationQueue.mainQueue usingBlock:music];
-
     // Battery: the system tells us whenever the power source changes.
     CFRunLoopSourceRef power = IOPSNotificationCreateRunLoopSource(power_changed, NULL);
     if (power) { CFRunLoopAddSource(CFRunLoopGetMain(), power, kCFRunLoopCommonModes); CFRelease(power); }
@@ -252,7 +297,7 @@ int32_t nt_start(void) {
     return g_pipe[0];
 }
 
-static NSPanel *notch_panel(void) {
+NSPanel *notch_panel(void) {
     for (NSWindow *w in NSApp.windows) if ([w isKindOfClass:NSPanel.class] && [w.title isEqual:@"BloodyNotch"]) return (NSPanel *)w;
     return nil;
 }
@@ -272,21 +317,27 @@ void nt_place_panel(void) {
 }
 
 /// At rest the panel lets every click through to the menu bar under it.
-void nt_panel_clicks(uint64_t on) { notch_panel().ignoresMouseEvents = on == 0; }
+void nt_panel_clicks(uint64_t on) {
+    g_open = on != 0;
+    notch_panel().ignoresMouseEvents = on == 0;
+}
 
 // ---------------------------------------------------------------- permissions
 
 /// Bit 0: Accessibility. Bit 1: Screen Recording.
 uint64_t nt_permissions(void) {
+    sound_retry();   // Accessibility may have been granted since the last look
     return (AXIsProcessTrusted() ? 1u : 0u) | (CGPreflightScreenCaptureAccess() ? 2u : 0u);
 }
 
-/// Asks for permission `which` (same bits) and opens its System Settings page.
+/// Asks for permission `which` (same bits, 3 for the camera) and opens its System Settings page.
 void nt_ask_permission(uint64_t which) {
     NSString *pane = nil;
     if (which == 1) {
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{ (__bridge id)kAXTrustedCheckOptionPrompt : @YES });
         pane = @"Privacy_Accessibility";
+    } else if (which == 3) {
+        pane = @"Privacy_Camera";
     } else {
         CGRequestScreenCaptureAccess();
         pane = @"Privacy_ScreenCapture";
@@ -635,9 +686,11 @@ static NSString *const kShader =
      "fragment float4 fs(O in [[stage_in]], texture2d<float> t [[texture(0)]]) {\n"
      "  constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);\n"
      "  float4 c = t.sample(s, in.uv);\n"
-     // Light falling in reddens before it goes dark.
-     "  float k = saturate(in.shade); float3 tint = float3(1, 0.35 + 0.65 * k, 0.1 + 0.9 * k);\n"
-     "  float3 rgb = c.rgb * mix(tint, float3(1), k) * (0.15 + 0.85 * k);\n"
+     // On the way in the window turns to blood: first its light parts, then all of it.
+     "  float k = saturate(in.shade); float l = dot(c.rgb, float3(0.30, 0.59, 0.11));\n"
+     "  float3 blood = float3(0.863, 0.122, 0.227) * (0.62 + 0.38 * l);\n"
+     "  float turn = smoothstep(0.04 + 0.3 * (1 - l), 0.75, 1 - k);\n"
+     "  float3 rgb = mix(c.rgb, mix(blood * c.a, float3(0.863, 0.122, 0.227) * c.a, smoothstep(0.7, 1.0, 1 - k)), turn);\n"
      "  return float4(rgb, c.a); }\n";
 
 @interface KDPlayer : NSObject
@@ -812,17 +865,7 @@ void nt_uncover(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [g_player hide]; });
 }
 
-// ---------------------------------------------------------------- music keys, chime, power, login
-
-/// Posts a media key (0 play/pause, 1 next, 2 previous) to whatever app is playing.
-void nt_media(uint64_t cmd) {
-    int key = cmd == 1 ? NX_KEYTYPE_NEXT : cmd == 2 ? NX_KEYTYPE_PREVIOUS : NX_KEYTYPE_PLAY;
-    for (int down = 1; down >= 0; down--) {
-        NSEvent *e = [NSEvent otherEventWithType:NSEventTypeSystemDefined location:NSZeroPoint modifierFlags:0xa00 timestamp:0 windowNumber:0 context:nil subtype:8
-                                           data1:((key << 16) | ((down ? 0xa : 0xb) << 8)) data2:-1];
-        CGEventPost(kCGHIDEventTap, e.CGEvent);
-    }
-}
+// ---------------------------------------------------------------- chime, power, login
 
 /// A short chime when a focus session ends.
 void nt_chime(void) {
@@ -875,4 +918,115 @@ uint64_t nt_login_at_start(uint64_t on) {
         return ok ? 1 : 0;
     }
     return 0;
+}
+
+// ---------------------------------------------------------------- pictures
+
+static NSMutableDictionary<NSNumber *, NSData *> *g_pictures;
+
+void keep_picture_bytes(uint64_t number, NSData *bytes) {
+    if (!g_pictures) g_pictures = [NSMutableDictionary dictionary];
+    g_pictures[@(number)] = bytes;
+}
+
+NSData *picture_bytes(uint64_t number) { return g_pictures[@(number)]; }
+
+void keep_picture(uint64_t number, CGImageRef image, size_t side, BOOL fill) {
+    NSMutableData *px = [NSMutableData dataWithLength:side * side * 4];
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef c = CGBitmapContextCreate(px.mutableBytes, side, side, 8, side * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    double w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    double k = (double)side / (fill ? MIN(w, h) : MAX(w, h));
+    CGContextDrawImage(c, CGRectMake((side - w * k) / 2, (side - h * k) / 2, w * k, h * k), image);
+    CGContextRelease(c);
+    // Blood's kit takes colours that are not multiplied by their alpha.
+    uint8_t *p = px.mutableBytes;
+    for (size_t i = 0; i < px.length; i += 4) {
+        uint8_t a = p[i + 3];
+        if (a != 0 && a != 255) for (int j = 0; j < 3; j++) p[i + j] = (uint8_t)MIN(255, p[i + j] * 255 / a);
+    }
+    keep_picture_bytes(number, px);
+}
+
+/// Hands over a picture announced by `art:` or `thumb:` and forgets it. Returns 1 when `out` holds it.
+uint64_t nt_picture(uint64_t number, uint8_t *out, size_t cap) {
+    NSData *px = picture_bytes(number);
+    if (px.length != cap) return 0;
+    memcpy(out, px.bytes, cap);
+    [g_pictures removeObjectForKey:@(number)];
+    return 1;
+}
+
+// ---------------------------------------------------------------- resources and commands
+
+NSString *resource_path(NSString *name) {
+    NSString *path = [NSBundle.mainBundle pathForResource:name.stringByDeletingPathExtension ofType:name.pathExtension];
+    if (path) return path;
+    path = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:name];
+    if (path && [NSFileManager.defaultManager fileExistsAtPath:path]) return path;
+    for (NSString *dir in @[ @"assets", @"native/now", @"build" ]) {
+        path = [[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:dir] stringByAppendingPathComponent:name];
+        if ([NSFileManager.defaultManager fileExistsAtPath:path]) return path;
+    }
+    return name;
+}
+
+uint64_t nt_resource(const uint8_t *name, size_t len, uint8_t *out, size_t cap) { return copy_out(resource_path(text_in(name, len)), out, cap); }
+
+/// Keeps the display awake while `on`.
+static void keep_awake(BOOL on) {
+    static IOPMAssertionID held = kIOPMNullAssertionID;
+    if (on == (held != kIOPMNullAssertionID)) return;
+    if (on) {
+        if (IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, CFSTR("BloodyNotch keeps this Mac awake"), &held) != kIOReturnSuccess) held = kIOPMNullAssertionID;
+    } else {
+        IOPMAssertionRelease(held);
+        held = kIOPMNullAssertionID;
+    }
+}
+
+/// Which parts run, one bit each; the order is that of `apply` in main.blood.
+static void run_parts(uint64_t bits) {
+    media_run(bits & 1);
+    sound_run(bits & 2, bits & 4);
+    day_run(bits & 8, bits & 16);
+    shelf_run(bits & 32);
+    g_swipes = (bits & 64) != 0;
+    g_hover = (bits & 128) != 0;
+}
+
+/// "x,y,w,h" from the top centre of the screen, y down.
+static NSRect box_from(NSString *text) {
+    NSArray<NSString *> *n = [text componentsSeparatedByString:@","];
+    if (n.count != 4) return NSZeroRect;
+    NSRect s = notch_screen().frame;
+    double x = n[0].doubleValue, y = n[1].doubleValue, w = n[2].doubleValue, h = n[3].doubleValue;
+    return NSMakeRect(NSMidX(s) + x, NSMaxY(s) - y - h, w, h);
+}
+
+uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t arg_len) {
+    @autoreleasepool {
+        NSString *c = text_in(cmd, cmd_len), *a = text_in(arg, arg_len);
+        // "number:path", for commands about one file.
+        NSRange colon = [a rangeOfString:@":"];
+        uint64_t number = strtoull(a.UTF8String, NULL, 10);
+        NSString *path = colon.location == NSNotFound ? @"" : [a substringFromIndex:colon.location + 1];
+        if ([c isEqual:@"run"]) run_parts(number);
+        else if ([c isEqual:@"seek"]) return media_command([@"seek " stringByAppendingString:a]) ? 1 : 0;
+        else if ([c isEqual:@"volume"]) sound_set_volume(a.doubleValue);
+        else if ([c isEqual:@"output"]) sound_set_output((uint32_t)number);
+        else if ([c isEqual:@"open"]) [NSWorkspace.sharedWorkspace openURL:[a hasPrefix:@"/"] ? [NSURL fileURLWithPath:a] : [NSURL URLWithString:a]];
+        else if ([c isEqual:@"thumb"]) shelf_thumb(number, path);
+        else if ([c isEqual:@"forget"]) shelf_forget(number);
+        else if ([c isEqual:@"carry"]) shelf_carry(number, path);
+        else if ([c isEqual:@"airdrop"]) shelf_airdrop([NSJSONSerialization JSONObjectWithData:[a dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil]);
+        else if ([c isEqual:@"awake"]) keep_awake(number != 0);
+        else if ([c isEqual:@"mirror"]) mirror_show(box_from(a));
+        else if ([c isEqual:@"askday"]) day_ask([a isEqual:@"reminders"]);
+        else if ([c isEqual:@"done"]) day_done(a);
+        else return 0;
+        return 1;
+    }
 }

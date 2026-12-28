@@ -1,0 +1,136 @@
+/// Renders the app's screens to PNG files without opening a window.
+namespace bloodynotch
+
+/// 28 December 2026, 14:12 in Istanbul.
+const DEMO_NOW: i64 = 1_798_456_320
+
+priv fn demo() -> State {
+    let s = State { now: Now { secs: DEMO_NOW, offset: 10_800 }, ms: DEMO_NOW * 1_000, t: 2.4 }
+    s.power = Power { present: true, pct: 82, charging: false, plugged: false }
+    s.perms = 1
+    s
+}
+
+priv fn demo_track() -> Track {
+    Track { playing: true, title: "Everything in Its Right Place", artist: "Radiohead", app: "Music", path: "/System/Applications/Music.app", length: 251.0, at: 97.0, stamp: DEMO_NOW * 1_000 }
+}
+
+priv fn demo_items() -> Vec<Item> {
+    [
+        Item { win: Win { wid: 1, app: "Mail", title: "Inbox", path: "/System/Applications/Mail.app" }, at: DEMO_NOW + 2_880 },
+        Item { win: Win { wid: 2, app: "Safari", title: "Quarterly review", path: "/Applications/Safari.app" }, at: DEMO_NOW + 6_480 },
+        Item { win: Win { wid: 3, app: "Messages", title: "Messages", path: "/System/Applications/Messages.app" }, at: DEMO_NOW + 20_880 },
+        Item { win: Win { wid: 4, app: "Calendar", title: "Calendar", path: "/System/Applications/Calendar.app" }, wait_bundle: "x", wait_app: "Notes" },
+    ]
+}
+
+priv fn demo_day() -> Day {
+    Day { access: 1, plans: [
+        Plan { id: "a", title: "Design review", start: DEMO_NOW + 480, end: DEMO_NOW + 2_280, color: 0x5E9BFF, link: "https://meet.example.com/x" },
+        Plan { id: "b", title: "Dentist", start: DEMO_NOW + 8_280, end: DEMO_NOW + 11_880, color: 0x57C785 },
+        Plan { id: "c", title: "Send the invoice", start: DEMO_NOW + 13_680, end: 0, todo: true, color: 0xFFB340 },
+    ] }
+}
+
+priv fn demo_files() -> Vec<Filed> {
+    [
+        Filed { id: 1, path: "/System/Library/CoreServices/Finder.app", name: "Quarterly review.key" },
+        Filed { id: 2, path: "/System/Applications/Preview.app", name: "contract-signed.pdf" },
+        Filed { id: 3, path: "/System/Applications/Photos.app", name: "beach.heic" },
+    ]
+}
+
+priv fn demo_apps() -> Vec<App> {
+    [
+        App { bundle: "a", app: "Safari", path: "/Applications/Safari.app" }, App { bundle: "b", app: "Mail", path: "/System/Applications/Mail.app" },
+        App { bundle: "c", app: "Notes", path: "/System/Applications/Notes.app" }, App { bundle: "d", app: "Calendar", path: "/System/Applications/Calendar.app" },
+        App { bundle: "e", app: "Music", path: "/System/Applications/Music.app" }, App { bundle: "f", app: "Photos", path: "/System/Applications/Photos.app" },
+        App { bundle: "g", app: "Terminal", path: "/System/Applications/Utilities/Terminal.app" }, App { bundle: "h", app: "Freeform", path: "/System/Applications/Freeform.app" },
+        App { bundle: "i", app: "System Settings", path: "/System/Applications/System Settings.app" },
+    ]
+}
+
+/// The state behind each picture.
+priv fn scene(name: str) -> State {
+    let s = demo()
+    if name.starts_with("wing_") || name.starts_with("peek") {
+        if name == "wing_music" { s.track = demo_track() }
+        else if name == "wing_level" { s.level = Level { kind: "volume", value: 0.62 }; s.level_until = s.ms + 9_000 }
+        else if name == "wing_charge" { flash(mut s, "drop", "82%") }
+        else if name == "wing_focus" { s.items = demo_items(); s.items[0].focus = true; s.items[0].at = s.now.secs + 1_071 }
+        else if name == "wing_held" { s.items = demo_items() }
+        else if name == "wing_soon" { s.day = demo_day() }
+        else if name == "peek" { s.track = demo_track(); peek(mut s, "", s.track.title, s.track.artist); s.peek_until += 9_000 }
+        else { peek(mut s, "airpodspro", "AirPods Pro", "connected"); s.peek_until += 9_000 }
+        return s
+    }
+    if name.starts_with("set") {
+        s.phase = .Settings
+        s.stab = if name == "set0" { 0 } else if name == "set1" { 1 } else if name == "set2" { 2 } else if name == "set3" { 3 } else { 4 }
+        s.settings.ignore = [Ignored { bundle: "a", app: "Terminal", path: "/System/Applications/Utilities/Terminal.app" }, Ignored { bundle: "b", app: "Freeform", path: "/System/Applications/Freeform.app" }]
+        return s
+    }
+    if name.starts_with("hello") {
+        s.phase = .Onboarding
+        s.step = if name == "hello0" { 0 } else if name == "hello1" { 1 } else { 2 }
+        return s
+    }
+    if name.starts_with("notice") {
+        s.phase = .Notice
+        s.notice = if name == "notice_access" { .Access } else { .FullScreen }
+        return s
+    }
+    if name == "times" || name == "apps" {
+        s.phase = if name == "times" { .Picking } else { .PickingApp }
+        s.cur = demo_items()[1].clone()
+        s.apps = demo_apps()
+        return s
+    }
+    if name == "lip" { s.phase = .Swallowing; return s }
+    s.phase = .Open
+    s.sound = Sound { volume: 0.62, outputs: [Output { id: 1, name: "AirPods Pro", kind: "bluetooth", current: true }, Output { id: 2, name: "MacBook Pro Speakers", kind: "builtin" }, Output { id: 3, name: "Studio Display", kind: "display" }] }
+    if name == "now" { s.track = demo_track(); s.day = demo_day() }
+    else if name == "now_empty" { s.day = Day { access: 0 } }
+    else if name == "now_out" { s.track = demo_track(); s.track.playing = false; s.side = .Outputs }
+    else if name == "hole" { s.page = .Hole; s.items = demo_items() }
+    else if name == "hole_empty" { s.page = .Hole }
+    else if name == "hole_focus" { s.page = .Hole; s.items = demo_items(); for i in 0..4u64 { s.items[i].focus = true; s.items[i].at = s.now.secs + 1_071 } }
+    else if name == "shelf" { s.page = .Shelf; s.shelf = demo_files() }
+    else if name == "shelf_empty" { s.page = .Shelf }
+    else if name == "shelf_drop" { s.page = .Shelf; s.dragging = true; s.over = true }
+    s
+}
+
+/// Draws one scene into `out`.
+priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
+    let r = ui.app.Runner.open_headless<u8, Msg>()
+    defer r.close()
+    r.font(FACE_ANTON, resource("Anton-Regular.ttf"))
+    let s = scene(name)
+    let turns: u64 = 0
+    while turns < 4 && r.next(
+        mut s,
+        { st, mut sh => sh.window_with(1u8, "BloodyNotch", ui.app.WindowSpec { kind: .OverlayHud { size: stage_size(st.geo) }, motion: .Instant }) },
+        { _, st, mut v => draw(st, mut v) },
+        { mut _st, move _m, mut _c => {} },
+    ) {
+        turns += 1
+        r.wake_now()
+        r.invalidate(1u8)
+    }
+    let ok = false
+    let _ = r.with_window(1u8, |mut win| { ok = win.screenshot("${out}/${name}.png") })
+    ok
+}
+
+/// Draws every scene into `out`. Returns 0 when each picture was written.
+pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
+    let names: Vec<str> = [
+        "now", "now_empty", "now_out", "hole", "hole_empty", "hole_focus", "shelf", "shelf_empty", "shelf_drop",
+        "set0", "set1", "set2", "set3", "set4", "times", "apps", "notice_access", "notice_plain", "hello0", "hello1", "hello2", "lip",
+        "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon", "peek", "peek_device",
+    ]
+    let bad: u8 = 0
+    for i in 0..names.len() { if !shoot(names[i], out) { bad = 1 } }
+    bad
+}

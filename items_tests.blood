@@ -11,19 +11,19 @@ test "afternoon choices" {
     let now = at_local(15, 0)
     let c = choices(now)
     assert c[0].at == now.secs + 1_200
-    assert c[2].label == "This evening, 20:00" && c[2].at == now.secs + 5 * 3_600
-    assert c[3].label == "Tomorrow morning, 09:00" && c[3].at == now.secs + 18 * 3_600
+    assert c[2].label == "This evening" && c[2].at == now.secs + 5 * 3_600
+    assert c[3].label == "Tomorrow morning" && c[3].at == now.secs + 18 * 3_600
     assert c[4].label == "In 3 hours"
     let friday = Now { secs: now.secs - 2 * 86_400, offset: TR }
-    assert choices(friday)[4].label == "Monday, 09:00" && choices(friday)[4].at == c[3].at
+    assert choices(friday)[4].label == "Monday morning" && choices(friday)[4].at == c[3].at
 }
 
 test "late evening moves to tomorrow, and night means this morning" {
     let late = at_local(23, 0)
-    assert choices(late)[2].label == "Tomorrow evening, 20:00"
+    assert choices(late)[2].label == "Tomorrow evening"
     assert choices(late)[2].at == late.secs + 21 * 3_600
     let night = at_local(1, 0)
-    assert choices(night)[3].label == "This morning, 09:00"
+    assert choices(night)[3].label == "This morning"
     assert choices(night)[3].at == night.secs + 8 * 3_600
 }
 
@@ -68,4 +68,18 @@ test "the countdown reads m:ss" {
     assert mmss(1_499) == "24:59"
     assert mmss(59) == "0:59"
     assert mmss(3_600) == "60:00"
+}
+
+test "the calendar day is right around month ends" {
+    // 27 December 2026, 1 March 2028 (a leap year) and 28 February 2027.
+    assert month_day(SUNDAY_UTC / 86_400) == 27
+    assert month_day(SUNDAY_UTC / 86_400 + 5) == 1
+    assert month_day(21_244) == 1
+    assert month_day(20_877) == 28
+}
+
+test "a long file name keeps its ending" {
+    assert short_name("Quarterly review.pdf", 14) == "Quarterl….pdf"
+    assert short_name("a.pdf", 14) == "a.pdf"
+    assert letters(short_name("Çok uzun bir dosya adı.key", 12)) == 12
 }

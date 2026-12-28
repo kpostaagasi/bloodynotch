@@ -1,7 +1,7 @@
-/// BloodyNotch: the notch swallows a window and gives it back at the right moment.
+/// BloodyNotch: one notch for everything. It swallows windows, plays music and holds files.
 Package {
     name: "bloodynotch"
-    version: "0.3.2"
+    version: "0.4.0"
     entry: "bloodynotch.main"
     caps: [.Clock, .Env, .Fs, .Stdio]
     deps: [
@@ -12,9 +12,9 @@ Package {
     ffi: Ffi {
         symbols: ["nt_*"]
         macos: Link {
-            c_sources: ["native/bridge.m"]
+            c_sources: ["native/bridge.m", "native/media.m", "native/sound.m", "native/day.m", "native/shelf.m", "native/mirror.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "ApplicationServices", "Carbon", "CoreServices", "IOKit", "Metal", "QuartzCore", "ScreenCaptureKit", "ServiceManagement"]
+            frameworks: ["AppKit", "ApplicationServices", "AudioToolbox", "AVFoundation", "Carbon", "CoreAudio", "CoreServices", "EventKit", "ImageIO", "IOKit", "Metal", "QuartzCore", "QuickLookThumbnailing", "ScreenCaptureKit", "ServiceManagement"]
         }
     }
 }

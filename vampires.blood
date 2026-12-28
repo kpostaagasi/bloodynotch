@@ -86,7 +86,7 @@ priv fn draw_drinker(s: State, i: u64, mut v: ui.View<Msg>) {
         v.describe_click_label("Quit ${d.app}")
         app_icon("ic", d.path, 42.0, mut v)
         line("n", d.app, CELL_W - 8.0, if hot { ink() } else { ink_2() }, font(11.0, ui.FACE_MEDIUM), mut v)
-        v.stack("low", ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.row("low", ui.Box { w: .Fixed { pt: CELL_W }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
             if hot { pill("st", "", "Stake it", .Red, Msg.Stake { pid: d.pid }, mut v) }
             else {
                 v.row("w", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, gap: 3.0, align: .Center }) { mut v =>
@@ -121,10 +121,10 @@ priv fn draw_thirst(s: State, w: f32, mut v: ui.View<Msg>) {
     v.row("big", ui.Box { w: .Hug, gap: 8.0, align: .End }) { mut v =>
         if !s.power.plugged && left > 0 {
             v.text("n", "${left / 60}:${two(left % 60)}", cap_st(ink(), number(34.0), mut v))
-            v.text("l", "left at this pace", cap_st(ink_2(), font(12.0), mut v))
+            v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v => v.text("t", "left at this pace", cap_st(ink_2(), font(12.0), mut v)) }
         } else if d.load > 0.2 {
             v.text("n", watts_text(d.load), cap_st(ink(), number(34.0), mut v))
-            v.text("l", "watts in all", cap_st(ink_2(), font(12.0), mut v))
+            v.row("l", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v => v.text("t", "watts in all", cap_st(ink_2(), font(12.0), mut v)) }
         }
     }
 }
@@ -155,6 +155,6 @@ priv fn paint_nosebleed(mut c: ui.canvas.Ctx, x: f32, h: f32, at: i64) {
     // The thread it hangs from, drying up once the drop has gone.
     c.line(pt(x, -4.0), pt(x, 1.0 + 9.0 * hang), stroke(1.6 + 2.6 * hang, blood(1.0)))
     let top = 2.0 + 7.0 * grow + (h - 24.0) * fall * fall
-    let side = 5.0 + 8.0 * grow
+    let side = 6.0 + 11.0 * grow
     paint_drop(mut c, x, top, side, 1.0, blood(1.0 - ui.clamp01((fall - 0.72) / 0.28)), blood(0.0))
 }

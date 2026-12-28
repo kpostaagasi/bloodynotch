@@ -16,8 +16,10 @@ static unsigned g_turn;
 
 static void take(int angle) {
     if (angle < 0 || angle > 360 || angle == g_angle) return;
+    BOOL first = g_angle < 0;
     g_angle = angle;
-    push_event([NSString stringWithFormat:@"lid:%d", angle]);
+    push_event([NSString stringWithFormat:first ? @"lidhere:%d" : @"lid:%d", angle]);
+    if (first) return;
     unsigned turn = ++g_turn;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, STILL_MS * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         if (turn == g_turn && g_manager) push_event([NSString stringWithFormat:@"lidstill:%d", angle]);

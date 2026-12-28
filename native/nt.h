@@ -52,8 +52,11 @@ void pulse_run(BOOL on);
 /// Terminals and apps to report on even when no agent lives there.
 void pulse_watch(NSArray<NSString *> *idents);
 NSDictionary *pulse_behind(pid_t pid);
+/// Opens a terminal on a session of Herdr Core, such as "oracle/t7".
+void pulse_attach(NSString *address);
 
-/// Sends `lid:<degrees>` while the lid moves and `lidstill:<degrees>` once it has stopped.
+/// Sends `lidhere:<degrees>` at the start, `lid:<degrees>` while the lid moves and
+/// `lidstill:<degrees>` once it has stopped.
 void lid_run(BOOL on);
 
 /// Sends `drain:` with the apps that use the most energy.

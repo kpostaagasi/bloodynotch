@@ -35,6 +35,7 @@ static NSArray<NSDictionary *> *g_sessions;       // from hc
 static NSMutableDictionary<NSNumber *, NSArray *> *g_names;   // process -> its start, its name
 static dispatch_source_t g_timer;
 static unsigned g_look, g_quiet;
+static BOOL g_rescan;                              // somebody new is waited for
 static NSString *g_last;
 
 static long long ms_now(void) { return (long long)(NSDate.date.timeIntervalSince1970 * 1000); }
@@ -317,8 +318,9 @@ static void look(void) {
     CFTimeInterval now = CFAbsoluteTimeGetCurrent();
     double seconds = MIN(5, now - last);
     last = now;
-    if (g_look++ % SCAN_EVERY == 0) scan();
-    else for (NTSpot *s in g_spots.allValues) if (s.group) look_at_app(s, seconds);
+    for (NTSpot *s in g_spots.allValues) if (s.group) look_at_app(s, seconds);
+    if (g_look++ % SCAN_EVERY == 0 || g_rescan) scan();
+    g_rescan = NO;
     NSMutableArray *all = [NSMutableArray array];
     for (NSString *ident in [g_spots.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         NTSpot *s = g_spots[ident];
@@ -371,8 +373,7 @@ void pulse_watch(NSArray<NSString *> *idents) {
     NSSet *next = [NSSet setWithArray:idents ?: @[]];
     if ([next isEqual:g_watched]) return;
     g_watched = next;
-    // The next look finds the newcomers.
-    g_look = 0;
+    g_rescan = YES;
     g_quiet = 0;
     keep_looking();
 }
@@ -403,4 +404,23 @@ NSDictionary *pulse_behind(pid_t pid) {
         best.pid = pid;
     }
     return describe(best);
+}
+
+void pulse_attach(NSString *address) {
+    // The address ends up in a script, so it may hold nothing but a name.
+    if (!hc_path() || [address rangeOfString:@"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$" options:NSRegularExpressionSearch].location == NSNotFound) return;
+    NSURL *ghostty = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.mitchellh.ghostty"];
+    if (ghostty) {
+        NSTask *open = [[NSTask alloc] init];
+        open.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+        open.arguments = @[ @"-na", ghostty.path, @"--args", @"-e", hc_path(), @"attach", address ];
+        [open launchAndReturnError:nil];
+        return;
+    }
+    // Every other terminal opens a script that attaches and deletes itself.
+    NSString *script = [NSTemporaryDirectory() stringByAppendingPathComponent:@"bloodynotch-attach.command"];
+    NSString *text = [NSString stringWithFormat:@"#!/bin/sh\nrm -f \"$0\"\nexec '%@' attach '%@'\n", hc_path(), address];
+    if (![text writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:nil]) return;
+    [NSFileManager.defaultManager setAttributes:@{ NSFilePosixPermissions : @0700 } ofItemAtPath:script error:nil];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:script]];
 }

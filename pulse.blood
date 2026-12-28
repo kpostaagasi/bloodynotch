@@ -256,7 +256,7 @@ priv fn paint_trace(mut c: ui.canvas.Ctx, w: f32, y: f32, amp: f32, width: f32, 
     let now = ms / 1_000
     let part = (ms % 1_000).to_f32() / 1_000.0
     let wide = w / secs.to_f32()
-    let wiped = 12.0 / wide
+    let wiped = std.f32.min(12.0, w * 0.16) / wide
     let n = secs.to_i64()
     let pen = now % n
     for i in 0..secs {
@@ -294,7 +294,7 @@ pub fn height(u: f32) -> f32 {
 
 /// Seconds on one width of the page's monitors, and of the small one beside the notch.
 pub const SWEEP: u64 = 8
-pub const SWEEP_WING: u64 = 4
+pub const SWEEP_WING: u64 = 2
 
 /// One line per agent, taller when there are few.
 priv fn draw_pulse(s: State, w: f32, mut v: ui.View<Msg>) {
@@ -318,7 +318,10 @@ priv fn draw_life(s: State, i: u64, w: f32, h: f32, mut v: ui.View<Msg>) {
     v.row_at("life", i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
         v.on_click(Msg.Visit { n: i })
         v.describe_click_label("Go to ${l.name}")
-        if l.path.is_empty() { symbol("ic", "network", icon * 0.72, ink_2(), mut v) } else { app_icon("ic", l.path, icon, mut v) }
+        v.row("ic", ui.Box { w: .Fixed { pt: icon }, h: .Fixed { pt: icon }, align: .Center, justify: .Center }) { mut v =>
+            if !l.path.is_empty() { app_icon("i", l.path, icon, mut v) }
+            else { symbol("i", if l.id.starts_with("hc:") && l.id.contains("/") { "network" } else { "terminal" }, icon * 0.66, ink_2(), mut v) }
+        }
         v.col("who", ui.Box { w: .Fixed { pt: words }, gap: 1.0 }) { mut v =>
             line("n", l.name, words, ink(), font(if big { 16.0 } else { 13.0 }, ui.FACE_SEMIBOLD), mut v)
             if tall && !l.place.is_empty() { line("p", l.place, words, ink_2(), font(if big { 12.5 } else { 11.0 }), mut v) }

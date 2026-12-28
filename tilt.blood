@@ -26,11 +26,18 @@ pub struct Lid {
 @derive(Copy, Eq, std.Show)
 pub enum Tilt { None, Pour, Lift }
 
+/// The sensor has just been switched on: this is where the lid stands.
+pub fn Lid.place(mut l: Lid, angle: f32) {
+    l.angle = angle
+    l.rest = angle
+    l.left = 0
+}
+
 /// The lid is on the move and has reached `angle`.
 pub fn Lid.move_to(mut l: Lid, angle: f32, ms: i64) -> Tilt {
-    let first = l.angle < 0.0
+    if l.angle < 0.0 { l.place(angle) }
     l.angle = angle
-    if first || (!l.poured && angle > l.rest) { l.rest = angle }
+    if !l.poured && angle > l.rest { l.rest = angle }
     if angle >= l.rest - 3.0 { l.left = 0 } else if l.left == 0 { l.left = ms }
     if l.poured && angle >= l.rest - BACK {
         l.poured = false

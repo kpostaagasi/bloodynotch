@@ -53,7 +53,7 @@ priv fn demo_apps() -> Vec<App> {
 
 /// An agent whose screen moved from `from` to `to` seconds ago.
 priv fn demo_life(name: str, place: str, path: str, from: i64, to: i64) -> Life {
-    let l = Life { id: name.clone(), name: name.clone(), place: place.clone(), path: path.clone(), pid: 1, agent: true, working: to == 0, unseen: to > 0 && to < 60, since: (DEMO_NOW - from) * 1_000, last: (DEMO_NOW - to) * 1_000 }
+    let l = Life { id: if path.is_empty() { "hc:studio/t1" } else { name.clone() }, name: name.clone(), place: place.clone(), path: path.clone(), pid: 1, agent: true, working: to == 0, unseen: to > 0 && to < 60, since: (DEMO_NOW - from) * 1_000, last: (DEMO_NOW - to) * 1_000 }
     for k in 0..MEMORY {
         let ago = MEMORY - 1 - k
         // Now and then even a busy agent holds its breath.

@@ -1205,6 +1205,7 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"go"]) [g_player go];
         else if ([c isEqual:@"front"]) bring_forward((pid_t)number);
         else if ([c isEqual:@"names"]) pulse_names(a);
+        else if ([c isEqual:@"attach"]) pulse_attach(a);
         else if ([c isEqual:@"watch"]) pulse_watch(list_from(a));
         else if ([c isEqual:@"drain"]) { if (!staged()) drain_run(number != 0); }
         else if ([c isEqual:@"quit"]) drain_stake((pid_t)number);

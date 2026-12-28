@@ -643,6 +643,51 @@ test "a lid lifted during the fall is not forgotten" {
     }
 }
 
+test "a lid lifted before the pictures are ready brings everything back too" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.settings.tilt = true
+        s.ms = 1_000_000
+        event(mut s, "lidhere:110")
+        event(mut s, "lid:90")
+        event(mut s, "lidstill:90")
+        event(mut s, "lid:110")
+        assert s.phase is .Shooting && !s.lid.poured
+        all_shot(mut s)
+        event(mut s, "cover")
+        event(mut s, "played")
+        assert s.phase is .Spitting
+        event(mut s, "played")
+        assert s.items.is_empty()
+    }
+}
+
+test "switching the sensor on somewhere else pours nothing" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.settings.tilt = true
+        s.ms = 1_000_000
+        event(mut s, "lidhere:110")
+        event(mut s, "lidhere:80")
+        event(mut s, "lid:79")
+        event(mut s, "lidstill:79")
+        assert s.phase is .Idle && !s.lid.poured && s.lid.rest == 79.0
+    }
+}
+
+test "giving everything back leaves the ransomed window in" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = crunched(0)
+        event(mut s, "digit:1")
+        s.items[1].wait_task = "r1"
+        s.items[1].batch = 0
+        for it in s.items.clone() { if it.wait_task.is_empty() { wants_back(mut s, it.win.wid) } }
+        next_return(mut s)
+        event(mut s, "played")
+        assert s.items.len() == 1 && s.items[0].wait_task == "r1"
+    }
+}
+
 test "without the setting the lid only rehearses" {
     provide { CalmMac, std.sys.MemFs } {
         let s = rested()

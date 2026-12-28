@@ -311,9 +311,12 @@ priv fn played(mut s: State) needs { Mac, std.sys.Fs } {
         s.cur = s.items[mine[0]].clone()
     }
     if s.cur.tilt {
-        // No question: the lid gives the answer, and may have done so already.
+        // No question: the lid gives the answer, and may have done so before they were all in.
         enter(mut s, .Idle)
-        if !s.queue.is_empty() { next_return(mut s) }
+        if !s.lid.poured {
+            for it in s.items.clone() { if it.tilt { wants_back(mut s, it.win.wid) } }
+            next_return(mut s)
+        }
         return
     }
     if batch != 0 && s.asks > 0 {
@@ -587,6 +590,7 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e.starts_with("thumb:") { s.thumbs_due.push(std.num.parse_u64(e[6..]) ?? 0) }
     else if e.starts_with("art:") { s.art_due = std.num.parse_u64(e[4..]) ?? 0 }
     else if e == "nocamera" { if s.side is .Mirror { s.side = .Agenda; tell(mut s, .Camera) } }
+    else if e.starts_with("lidhere:") { s.lid.place(s_lid(e[8..])) }
     else if e.starts_with("lid:") { tilted(mut s, s_lid(e[4..]), true) }
     else if e.starts_with("lidstill:") { tilted(mut s, s_lid(e[9..]), false) }
     else if e.starts_with("pulse:") { listen(mut s, std.json.decode(e[6..]) ?? []) }
@@ -606,6 +610,8 @@ priv fn s_lid(text: str) -> f32 { (std.num.parse_i64(text) ?? -1).to_f32() }
 
 /// The lid moved to `angle`, or stopped there.
 priv fn tilted(mut s: State, angle: f32, moving: bool) needs { Mac, std.sys.Fs } {
+    // What was poured in a rehearsal is over once the card or the settings are closed.
+    if s.phase is .Idle | .Open { settle_lid(mut s) }
     let ms = s.ms
     let turn = if moving { s.lid.move_to(angle, ms) } else { s.lid.settle(ms) }
     // In the first-run card and in the settings the trick is only rehearsed.
@@ -821,7 +827,8 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             if s.phase is .Open { next_return(mut s) }
         }
         .GiveAll => {
-            for it in s.items.clone() { wants_back(mut s, it.win.wid) }
+            // Ransomed windows stay: that was the deal.
+            for it in s.items.clone() { if it.wait_task.is_empty() { wants_back(mut s, it.win.wid) } }
             if s.phase is .Open { next_return(mut s) }
         }
         .Crunch => begin_all(mut s, 0)
@@ -898,8 +905,9 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             if !mine.is_empty() {
                 for wid in mine { wants_back(mut s, wid) }
                 next_return(mut s)
-            } else if l.pid != 0 {
-                let _ = Mac.send("front", "${l.pid}")
+            } else if l.pid != 0 || l.id.starts_with("hc:") {
+                // A session of Herdr Core has no window until somebody attaches to it.
+                let _ = if l.pid != 0 { Mac.send("front", "${l.pid}") } else { Mac.send("attach", l.id[3..]) }
                 enter(mut s, .Idle)
             }
         }
@@ -1029,7 +1037,7 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     // Liquid that only drifts needs fewer frames; springs draw theirs whenever they move.
     let slow = s.phase is .Open && s.page is .Now | .Pulse | .Vampires
     if alive(s) { sh.every("frame", std.time.millis(if slow { 33 } else { 16 }), .Frame) }
-    else if s.phase is .Idle && (wing(s) is .Pulse || (wing(s) is .Flat && tracing(s, SWEEP_WING.to_i64()))) { sh.every("beat", std.time.millis(90), .Frame) }
+    else if s.phase is .Idle && wing(s) is .Pulse { sh.every("beat", std.time.millis(90), .Frame) }
     else if s.phase is .Idle && wing(s) is .Music { sh.every("drip", std.time.millis(40), .Frame) }
     if bleeding(s) { sh.every("bleed", std.time.millis(if drop_at(s) >= 0 { 33 } else { 200 }), .Frame) }
     if !(s.phase is .Idle) || !s.items.is_empty() || flashing(s) || soon(s) is .Some { sh.every("tick", std.time.millis(1_000), .Tick) }

@@ -203,7 +203,7 @@ priv fn draw_right(s: State, kind: Wing, side: f32, mut v: ui.View<Msg>) {
         }
         .Pulse => {
             let beats = all_beats(s)
-            v.canvas("p", ui.Size { w: side - 10.0, h: s.geo.notch_h }) { mut c, _ => paint_trace(mut c, side - 14.0, s.geo.notch_h * 0.60, s.geo.notch_h * 0.38, 1.7, SWEEP_WING, beats, s.ms) }
+            v.canvas("p", ui.Size { w: side - 10.0, h: s.geo.notch_h }) { mut c, _ => paint_trace(mut c, side - 14.0, s.geo.notch_h * 0.60, s.geo.notch_h * 0.36, 1.6, SWEEP_WING, beats, s.ms) }
         }
         .Music => v.canvas("d", ui.Size { w: side, h: s.geo.notch_h }) { mut c, _ => paint_drips(mut c, side / 2.0 - 1.0, 4, 5.6, 19.0, s.t, 1.0) }
         .Held => {
@@ -547,9 +547,9 @@ priv fn answer(ix: u64, label: str, icon: str, right: str, w: f32, mut v: ui.Vie
         v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 9.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
             v.row("n", ui.Box { w: .Fixed { pt: 8.0 }, justify: .Center }) { mut v => v.text("d", "${ix + 1}", cap_st(ui.Color.mix_srgb(ink_3(), ink(), k), number(13.0), mut v)) }
             if !icon.is_empty() { app_icon("i", icon, 20.0, mut v) }
-            let room = w - 24.0 - 18.0 - (if icon.is_empty() { 0.0 } else { 40.0 }) - (if right.is_empty() { 0.0 } else if right == ">" { 20.0 } else { 40.0 })
-            line("l", label, room, ink(), font(12.5, ui.FACE_MEDIUM), mut v)
-            v.space()
+            // What the digit, the icon and the time leave, with a gap of 9 between them.
+            let room = w - 24.0 - 17.0 - (if icon.is_empty() { 0.0 } else { 29.0 }) - (if right.is_empty() { 0.0 } else if right == ">" { 18.0 } else { 41.0 })
+            v.row("say", ui.Box { w: .Fixed { pt: room }, align: .Center }) { mut v => line("l", label, room, ink(), font(12.5, ui.FACE_MEDIUM), mut v) }
             if right == ">" { symbol("go", "chevron.right", 9.0, ui.Color.mix_srgb(ink_2(), ink(), k), mut v) }
             else if !right.is_empty() { v.text("r", right, cap_st(ui.Color.mix_srgb(ink_2(), ink(), k), number(13.5), mut v)) }
         }

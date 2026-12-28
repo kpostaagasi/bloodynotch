@@ -142,6 +142,8 @@ priv fn mention(mut s: State) {
     s.news.told = s.news.version.clone()
     peek(mut s, "arrow.down.circle.fill", "BloodyNotch ${s.news.version} is out", "")
     s.peek_news = true
+    // It comes unasked, so it leaves time to go there.
+    s.peek_until = s.ms + 6_000
 }
 
 /// Shows one line under the notch for a moment.

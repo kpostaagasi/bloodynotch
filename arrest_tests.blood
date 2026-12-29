@@ -1,0 +1,181 @@
+/// An app without a pulse, from the first silence to the first beat after the shock.
+namespace bloodynotch
+
+const SLACK: str = "silent:{\"pid\":71,\"app\":\"Slack\",\"path\":\"/Applications/Slack.app\",\"since\":992000}"
+
+/// A Mac on which Slack has not answered for eight seconds.
+priv fn silent() -> State needs { Mac, std.sys.Fs } {
+    let s = rested()
+    s.ms = 1_000_000
+    event(mut s, SLACK)
+    s
+}
+
+test "a silent app shows beside the notch, and hovering opens its page" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        assert s.care is .Silent && s.patient.app == "Slack"
+        assert wing(s) is .Arrest && peeking(s)
+        event(mut s, "enter")
+        assert s.phase is .Open && s.page is .Arrest
+        // The bridge keeps repeating it. That is no news.
+        s.ms += 3_000
+        event(mut s, SLACK)
+        assert s.care is .Silent && s.care_from == 1_000_000
+    }
+}
+
+test "an app that wakes up by itself needs no shock" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        s.ms += 2_000
+        event(mut s, "woke:9")
+        assert s.care is .Silent
+        event(mut s, "woke:71")
+        assert s.care is .Back && !s.shocked && wing(s) is .Arrest
+        s.ms += OUTCOME_MS
+        discharge(mut s)
+        assert s.care is .None && wing(s) is .None
+    }
+}
+
+test "letting go early does nothing, holding on shocks once" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        event(mut s, "enter")
+        hold(mut s, true)
+        assert s.care is .Charging && charge(s) == 0.0 && shaking(s)
+        s.ms += CHARGE_MS - 10
+        assert charge(s) > 0.98 && charge(s) < 1.0
+        hold(mut s, false)
+        assert s.care is .Silent && charge(s) == 0.0
+        hold(mut s, true)
+        s.ms += CHARGE_MS
+        assert charge(s) == 1.0
+        shock(mut s)
+        assert s.care is .Shocked && jolt(s) == 1.0
+        // The finger may still be down.
+        hold(mut s, false)
+        assert s.care is .Shocked
+        s.ms += JOLT_MS
+        assert jolt(s) == 0.0 && !shaking(s)
+        event(mut s, "alive:72")
+        assert s.care is .Back && s.shocked
+    }
+}
+
+test "a panel that closes under the button drains the charge" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        event(mut s, "enter")
+        hold(mut s, true)
+        event(mut s, "leave")
+        assert s.phase is .Idle && s.care is .Silent
+    }
+}
+
+test "an app that is to be left alone is left alone until it has answered" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        event(mut s, "enter")
+        spare(mut s)
+        assert s.care is .None && s.phase is .Idle && wing(s) is .None
+        event(mut s, SLACK)
+        assert s.care is .None
+        event(mut s, "enter")
+        assert s.page is .Now
+        event(mut s, "leave")
+        event(mut s, "woke:71")
+        assert s.care is .None && s.spared == 0
+        event(mut s, SLACK)
+        assert s.care is .Silent
+    }
+}
+
+test "an app that ends takes its page with it" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        event(mut s, "enter")
+        event(mut s, "ended:71")
+        assert s.care is .None && s.page is .Now && s.phase is .Open
+    }
+}
+
+test "what could not be opened again stays on its page and can be tried once more" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        event(mut s, "lost")
+        assert s.care is .Silent
+        shock(mut s)
+        event(mut s, "enter")
+        event(mut s, "lost")
+        assert s.care is .Lost
+        s.ms += 60_000
+        discharge(mut s)
+        assert s.care is .Lost
+        shock(mut s)
+        event(mut s, "alive:72")
+        assert s.care is .Back
+        event(mut s, "leave")
+        s.ms += OUTCOME_MS
+        discharge(mut s)
+        assert s.care is .None
+    }
+}
+
+test "the line is flat from the last answer to the first new one" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        s.ms = 1_003_200
+        // Last heard at 992.0 s: the beat of second 991 was the last one.
+        let had = heart_of(s)
+        assert had.len() == 5 && had[had.len() - 1] == 991
+        s.ms = 1_020_000
+        assert heart_of(s).is_empty()
+        event(mut s, "woke:71")
+        s.ms = 1_022_600
+        let now = heart_of(s)
+        assert now.len() == 3 && now[0] == 1_020
+    }
+}
+
+test "switched off, nobody is watched and nothing shows" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = silent()
+        flip(mut s, 14)
+        assert !s.settings.shock && s.care is .None
+        flip(mut s, 15)
+        assert !s.settings.feed
+        flip(mut s, 14)
+        assert s.settings.shock
+    }
+}
+
+/// The page, and what holding its button asked for.
+priv struct Bedside { s: State, downs: u64 = 0, ups: u64 = 0 }
+
+priv fn bedside_draw(b: Bedside, mut v: ui.View<Msg>) { draw(b.s, mut v) }
+
+priv fn bedside_on(mut b: Bedside, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Hold { down } { if down { b.downs += 1 } else { b.ups += 1 } }
+    cmds
+}
+
+test "the button hears the press and the release, not a click" {
+    let b = Bedside { s: scene("arrest") }
+    let size = stage_size(b.s.geo)
+    let w = ui.Scene.open<Msg>(1024u64, size.w, size.h)
+    w.prefer(.Instant)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = w.step_with(b, mut sh, text, bedside_draw)
+    let x = (size.w - PANEL_W) / 2.0 + 20.0 + PADDLE_W / 2.0
+    let y = b.s.geo.notch_h + PAGE_H - 15.0 - PADDLE_H / 2.0
+    w.input_with(mut b, ui.Input.Move { x, y }, bedside_draw, bedside_on)
+    let _ = w.step_with(b, mut sh, text, bedside_draw)
+    w.input_with(mut b, ui.Input.Down { x, y }, bedside_draw, bedside_on)
+    assert b.downs == 1 && b.ups == 0
+    let _ = w.step_with(b, mut sh, text, bedside_draw)
+    w.input_with(mut b, ui.Input.Up { x, y }, bedside_draw, bedside_on)
+    assert b.downs == 1 && b.ups == 1
+}

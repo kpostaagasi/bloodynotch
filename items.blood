@@ -16,6 +16,8 @@ pub struct Win {
     pub y: i64 = 0
     pub w: i64 = 0
     pub h: i64 = 0
+    /// Where it was picked up when it was fed by hand: x, y, w, h.
+    pub home: Vec<i64> = []
 }
 
 @derive(std.Json)

@@ -1,0 +1,113 @@
+/// The heart that beats beside the notch before a meeting. It starts calm and races when it is time.
+namespace bloodynotch
+
+/// Seconds before a meeting in which the heart shows, and seconds after it has begun.
+pub const HEART_BEFORE: i64 = 600
+pub const HEART_AFTER: i64 = 60
+
+/// Beats a minute ten minutes ahead, and when it is time.
+const CALM: f32 = 52.0
+const RACING: f32 = 168.0
+
+/// How far the ten minutes are over, 0 to 1.
+priv fn nearness(left_ms: i64) -> f32 { ui.clamp01(1.0 - left_ms.to_f32() / (HEART_BEFORE * 1_000).to_f32()) }
+
+/// Beats a minute with `left_ms` to go: hardly faster at first, then more and more.
+pub fn heart_rate(left_ms: i64) -> f32 {
+    let u = nearness(left_ms)
+    CALM + (RACING - CALM) * u * u
+}
+
+/// Beats since the heart showed up, with the part of the one that is on. The rate added up, so
+/// going faster never makes it jump.
+pub fn heart_beats(left_ms: i64) -> f64 {
+    let u = nearness(left_ms).to_f64()
+    let before = HEART_BEFORE.to_f64() / 60.0 * (CALM.to_f64() * u + (RACING - CALM).to_f64() * u * u * u / 3.0)
+    if left_ms >= 0 { before } else { before + (0 - left_ms).to_f64() / 60_000.0 * RACING.to_f64() }
+}
+
+/// Milliseconds into the beat that is on.
+pub fn into_beat(left_ms: i64) -> i64 {
+    let n = heart_beats(left_ms)
+    let part = n - n.to_i64().to_f64()
+    (part * 60_000.0 / heart_rate(left_ms).to_f64()).to_i64()
+}
+
+/// How long the two strokes of a beat take, in milliseconds. The rest is quiet.
+const STROKES_MS: i64 = 340
+
+/// How far the heart is squeezed out `at` milliseconds into a beat: a big stroke, then a smaller one.
+pub fn squeeze(at: i64) -> f32 {
+    let t = at.to_f32()
+    let one = bump(t, 70.0, 95.0)
+    let two = 0.5 * bump(t, 235.0, 105.0)
+    one + two
+}
+
+/// Rises to 1 around `mid` and is back at 0 `half` away from it.
+priv fn bump(t: f32, mid: f32, half: f32) -> f32 {
+    let d = std.f32.abs(t - mid) / half
+    if d >= 1.0 { 0.0 } else { (1.0 - d * d) * (1.0 - d * d) }
+}
+
+/// Milliseconds until the meeting `soon` is about, below 0 once it runs.
+pub fn meeting_in(s: State) -> i64 { if soon(s) is .Some(i) { s.day.plans[i].start * 1_000 - s.ms } else { 0 } }
+
+/// Milliseconds between two frames: many while it beats, few while it rests.
+pub fn heart_pace(s: State) -> i64 {
+    let left = meeting_in(s)
+    let at = into_beat(left)
+    if at < STROKES_MS { return 25 }
+    // Up to the next beat, but not past it.
+    let rest = (60_000.0 / heart_rate(left)).to_i64() - at
+    std.num.min(std.num.max(rest, 25), 400)
+}
+
+/// The heart itself, `h` points tall in the middle of a square with side `side`.
+priv fn paint_heart(mut c: ui.canvas.Ctx, side: f32, h: f32, ink: ui.Color) {
+    // Two round lobes, and a body that runs down to the tip.
+    let r = h * 0.285
+    let cx = side / 2.0
+    let top = (side - h) / 2.0
+    let cy = top + r
+    let dx = r * 0.93
+    let tip = pt(cx, top + h)
+    for k in 0..2u64 {
+        let dir: f32 = if k == 0 { -1.0 } else { 1.0 }
+        c.arc(pt(cx + dir * dx, cy), r / 2.0, 0.0, TAU, flat(r, ink))
+    }
+    let n: u64 = 10
+    let edge = stroke(std.num.min(1.0, r * 0.22), ink)
+    for k in 0..2u64 {
+        let dir: f32 = if k == 0 { -1.0 } else { 1.0 }
+        // From where the lobe turns downwards to the tip, a little rounder than a straight line.
+        let a = -0.10 * PI
+        let from = pt(cx + dir * (dx + r * std.f32.cos(a)), cy - r * std.f32.sin(a))
+        let bend = pt(cx + dir * (dx + r) * 0.80, cy + (top + h - cy) * 0.50)
+        for i in 0..n {
+            let p = bow(from, bend, tip, i.to_f32() / n.to_f32())
+            let q = bow(from, bend, tip, (i + 1).to_f32() / n.to_f32())
+            c.tri_solid(pt(cx, cy - r * 0.15), p, q, ink, 0u32)
+            c.tri_solid(pt(cx, cy + r * 0.9), p, q, ink, 0u32)
+            c.line(p, q, edge)
+        }
+    }
+    // The dip between the lobes is filled up to where they meet.
+    c.line(pt(cx, cy), pt(cx, top + h - r * 0.6), stroke(r * 0.9, ink))
+}
+
+/// The point at `u` on the bow from `a` to `b` that is pulled towards `m`.
+priv fn bow(a: ui.canvas.Pt, m: ui.canvas.Pt, b: ui.canvas.Pt, u: f32) -> ui.canvas.Pt {
+    let v = 1.0 - u
+    pt(v * v * a.x + 2.0 * v * u * m.x + u * u * b.x, v * v * a.y + 2.0 * v * u * m.y + u * u * b.y)
+}
+
+/// The heart beside the notch.
+priv fn draw_heart(s: State, side: f32, mut v: ui.View<Msg>) {
+    let left = meeting_in(s)
+    let k = squeeze(into_beat(left))
+    // The nearer, the harder it beats.
+    let hard = 0.55 + 0.45 * nearness(left)
+    let h = side * (0.62 + 0.20 * k * hard)
+    v.canvas("heart", ui.Size { w: side, h: side }) { mut c, _ => paint_heart(mut c, side, h, ui.Color.mix_srgb(blood(1.0), fresh(1.0), ui.clamp01(k) * hard)) }
+}

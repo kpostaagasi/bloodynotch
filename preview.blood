@@ -64,7 +64,96 @@ priv fn demo_life(name: str, place: str, path: str, from: i64, to: i64) -> Life 
 
 priv fn demo_lives() -> Vec<Life> {
     let terminal = "/System/Applications/Utilities/Terminal.app"
-    [demo_life("Claude Code", "bloodynotch", terminal, 252, 0), demo_life("Codex", "website", terminal, 611, 4), demo_life("OpenCode", "api on studio", "", 47, 0)]
+    let a = demo_life("Claude Code", "bloodynotch", terminal, 252, 0)
+    a.doing = Doing { verb: "Edits", on: "liquid.blood" }
+    let b = demo_life("Codex", "website", terminal, 611, 4)
+    b.said = "The page now loads in half the time. Shall I open a pull request?"
+    let c = demo_life("OpenCode", "api on studio", "", 47, 0)
+    c.doing = Doing { verb: "Runs", on: "cargo test --workspace" }
+    c.full = 86.0
+    [a, b, c]
+}
+
+const HERMES: str = "/Applications/Hermes Agent.app"
+
+/// A chat of Hermes, at work for `from` seconds or done since `to`.
+priv fn demo_chat(title: str, from: i64, to: i64) -> Life {
+    let l = demo_life("Hermes", "", HERMES, from, to)
+    l.id = "hm:mac/1"
+    l.title = title.clone()
+    l
+}
+
+priv fn demo_links() -> Vec<Link> {
+    [Link { name: "mac", label: "This Mac", on: true, state: "ready" }, Link { name: "studio", label: "studio", far: true, on: true, state: "ready", plugin: true }]
+}
+
+/// A conversation on the page. The names tell what it is about.
+priv fn demo_talk(mut s: State, name: str) {
+    s.page = .Talk
+    s.links = demo_links()
+    s.tongues = ["en-US", "tr-TR"]
+    s.talk.to = "hm:mac/1"
+    let l = demo_chat("Trip to Ankara", 74, 0)
+    let q = Ask { id: "q", kind: "clarify", left: 1 }
+    if name == "talk_work" {
+        l.doing = Doing { verb: "Looks up", on: "trains Istanbul to Ankara 14 January" }
+        l.said = "There are six trains that day. The 08:10 arrives at 12:40 and still has window seats, so I am comparing its price with the flights now."
+        s.ms += 640
+    } else if name == "talk_done" {
+        l = demo_chat("Trip to Ankara", 74, 9)
+        l.full = 62.0
+        s.talk.lines = [Line { mine: true, text: "Find me a train" }, Line { text: "The **08:10** is the best one: it arrives at 12:40, has window seats and costs less than any flight that day.\n\n- Outward: Wednesday 08:10, coach 3\n- Return: Friday 17:45, coach 5\n\nBoth can be cancelled for free until the evening before. Shall I hold the seats?" }]
+        s.talk.draft = "Yes, and put both into my calendar"
+    } else if name == "talk_ask" {
+        q.text = "Which seat do you want?"
+        q.choices = ["Window", "Aisle", "Quiet coach"]
+        l.ask = q
+    } else if name == "talk_many" {
+        q.text = "What should go into the summary?"
+        q.choices = ["Prices", "Travel times", "Cancellation terms", "Seat maps"]
+        q.many = true
+        q.left = 2
+        l.ask = q
+        s.talk.picks = [0, 2]
+    } else if name == "talk_allow" {
+        l.title = "Clean up the build"
+        q.kind = "approval"
+        q.text = "Delete files outside the project"
+        q.more = "rm -rf ~/Library/Developer/Xcode/DerivedData"
+        q.choices = ["Allow once", "In this chat", "Always", "Deny"]
+        l.ask = q
+    } else if name == "talk_keys" {
+        l = demo_life("Claude Code", "website on studio", "", 252, 0)
+        l.id = "hc:studio/t7"
+        s.talk.to = l.id.clone()
+        l.ask = question_on("Bash command\nnpm run build\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don't ask again for npm run build commands in ~/website\n3. No, and tell Claude what to do differently (esc)")
+    } else if name == "talk_far" {
+        l = demo_life("OpenCode", "api on studio", "", 47, 0)
+        l.id = "hc:studio/t1"
+        s.talk.to = l.id.clone()
+        s.talk.screen = "running 212 tests\ntest auth::refresh ... ok\ntest auth::expired ... ok\ntest store::merge ... ok\ntest store::conflict ... ok\ntest wire::frames ... ok"
+        l.doing = Doing { verb: "Runs", on: "cargo test --workspace" }
+        s.ms += 640
+    } else if name == "talk_call" {
+        s.calls = [Call { call: "c", action: "ask", text: "The invoice is ready. Send it to Ada now, or wait until Monday morning?", choices: ["Send it now", "Monday at 9"], until: s.ms + 60_000 }]
+        s.talk.to = "call:c"
+    } else {
+        s.talk.to = "new:mac"
+        if name == "talk_with" {
+            s.items = demo_items()
+            s.talk.wid = 2
+            s.talk.files = ["/System/Applications/Preview.app"]
+            s.talk.draft = "Turn this review into five lines for the team"
+        } else if name == "talk_hear" {
+            s.ear = .On
+            s.t = 0.31
+            s.talk.draft = "Remind me what I promised Ada last week"
+        } else if name == "talk_none" { s.links = []; s.talk.to = "new:" }
+        else if name == "talk_fail" { s.talk.failed = "Hermes on studio is out of reach." }
+        return
+    }
+    s.lives = [l]
 }
 
 priv fn demo_drain() -> Drain {
@@ -88,6 +177,8 @@ priv fn scene(name: str) -> State {
         else if name == "wing_focus" { s.items = demo_items(); s.items[0].focus = true; s.items[0].at = s.now.secs + 1_071 }
         else if name == "wing_held" { s.items = demo_items() }
         else if name == "wing_soon" { s.day = demo_day(DEMO_NOW - 300) }
+        else if name == "wing_soon_now" { s.day = demo_day(DEMO_NOW - 760) }
+        else if name == "wing_arrest" { demo_arrest(mut s, .Silent, 4_000) }
         else if name == "wing_pulse" { s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 0)]; s.ms += 640 }
         else if name == "wing_pulses" { s.lives = demo_lives(); s.lives[1].unseen = false; s.track = demo_track(); s.ms += 640 }
         else if name.starts_with("wing_done") {
@@ -101,6 +192,15 @@ priv fn scene(name: str) -> State {
             s.bled_from = s.ms - (std.num.parse_i64(name[10..]) ?? 1_600)
             s.floors = [(s.geo.y + s.geo.notch_h + 112.0).to_i64(), (s.geo.y + s.geo.notch_h + 150.0).to_i64()]
         }
+        else if name == "wing_ask" {
+            let l = demo_chat("Trip to Ankara", 74, 0)
+            l.ask = Ask { id: "q", kind: "clarify", text: "Which seat?", choices: ["Window", "Aisle"], until: s.ms + 52_000, left: 1 }
+            s.lives = [l]
+        }
+        else if name == "wing_note" { s.notes = [Note { text: "The backup is done.", at: DEMO_NOW }] }
+        else if name == "peek_ask" { peek_for(mut s, HERMES, "Hermes asks", "Which seat do you want: window, aisle or the quiet coach?"); s.peek_until += 9_000 }
+        else if name == "peek_done" { peek_for(mut s, "/System/Applications/Utilities/Terminal.app", "Codex", "Shall I open a pull request?"); s.peek_until += 9_000 }
+        else if name == "wing_near" { s.near = true }
         else if name == "wing_mouth" { s.settings.tilt = true; s.lid = Lid { angle: 98.0, rest: 110.0 } }
         else if name == "peek" { s.track = demo_track(); peek(mut s, "", s.track.title, s.track.artist); s.peek_until += 9_000 }
         else { peek(mut s, "airpodspro", "AirPods Pro", "connected"); s.peek_until += 9_000 }
@@ -109,6 +209,8 @@ priv fn scene(name: str) -> State {
     if name.starts_with("set") {
         s.phase = .Settings
         s.stab = std.num.parse_u64(name[3..4]) ?? 0
+        s.links = demo_links()
+        if name.ends_with("_plug") { s.links[1].plugin = false }
         if name.ends_with("_quiet") { s.news.hear("ready") }
         if name.ends_with("_found") { s.news.hear("found 0.6.0") }
         if name.ends_with("_load") { s.news.hear("found 0.6.0"); s.news.hear("loading 42") }
@@ -135,6 +237,7 @@ priv fn scene(name: str) -> State {
         s.cur_life = Vital { id: "ttys003", name: "claude" }
         s.apps = demo_apps()
         s.tasks = demo_tasks()
+        s.links = demo_links()
         return s
     }
     if name == "lip" { s.phase = .Swallowing; return s }
@@ -160,15 +263,41 @@ priv fn scene(name: str) -> State {
     else if name == "pulse" { s.page = .Pulse; s.lives = demo_lives(); s.ms += 640 }
     else if name == "pulse_one" { s.page = .Pulse; s.lives = [demo_life("Claude Code", "bloodynotch", "/System/Applications/Utilities/Terminal.app", 252, 0)]; s.ms += 640 }
     else if name == "pulse_two" { s.page = .Pulse; s.lives = [demo_lives()[0].clone(), demo_lives()[1].clone()]; s.ms += 640 }
-    else if name == "pulse_empty" { s.page = .Pulse }
+    else if name == "pulse_done" { s.page = .Pulse; s.lives = [demo_lives()[1].clone()] }
+    else if name == "pulse_empty" { s.page = .Pulse; s.links = demo_links() }
+    else if name == "pulse_many" {
+        s.page = .Pulse
+        s.links = demo_links()
+        let q = demo_chat("Trip to Ankara", 74, 0)
+        q.ask = Ask { id: "q", kind: "clarify", text: "Which seat do you want?", choices: ["Window", "Aisle"], left: 1 }
+        s.lives = demo_lives()
+        s.lives.push(q)
+        s.notes = [Note { text: "The backup is done. 14 files were new and nothing had to be removed.", at: DEMO_NOW - 840 }]
+        s.ms += 640
+    }
+    else if name.starts_with("talk_") { demo_talk(mut s, name) }
     else if name == "vampires" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true }
     else if name == "vampires_grow" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true; s.drunk_from = s.ms - 300 }
     else if name == "vampires_ac" { s.page = .Vampires; s.drain = demo_drain(); s.drain_seen = true; s.power.plugged = true; s.power.charging = true }
     else if name == "vampires_none" { s.page = .Vampires; s.drain_seen = true }
-    else if name == "shelf" { s.page = .Shelf; s.shelf = demo_files() }
+    else if name == "arrest" { demo_arrest(mut s, .Silent, 4_000) }
+    else if name == "arrest_charge" { demo_arrest(mut s, .Charging, 700) }
+    else if name.starts_with("arrest_jolt") { demo_arrest(mut s, .Shocked, std.num.parse_i64(name[11..]) ?? 90) }
+    else if name == "arrest_back" { demo_arrest(mut s, .Back, 2_640); s.shocked = true }
+    else if name == "arrest_lost" { demo_arrest(mut s, .Lost, 1_000) }
+    else if name == "shelf" { s.page = .Shelf; s.shelf = demo_files(); s.links = demo_links() }
+    else if name == "shelf_gift" { s.page = .Shelf; s.dragging = true; s.gift = true; s.links = demo_links() }
     else if name == "shelf_empty" { s.page = .Shelf }
     else if name == "shelf_drop" { s.page = .Shelf; s.dragging = true; s.over = true }
     s
+}
+
+/// Safari stopped answering a while ago, and has been in its present state for `for_ms`.
+priv fn demo_arrest(mut s: State, care: Care, for_ms: i64) {
+    s.page = .Arrest
+    s.patient = Patient { pid: 7, app: "Safari", path: "/Applications/Safari.app", since: s.ms - 9_400 }
+    s.care = care
+    s.care_from = s.ms - for_ms
 }
 
 /// A drawn cover: evening sun over rows of waves.
@@ -227,15 +356,23 @@ priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
     ok
 }
 
-/// Draws every scene into `out`. Returns 0 when each picture was written.
-pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
-    let names: Vec<str> = [
-        "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop",
-        "pulse", "pulse_one", "pulse_two", "pulse_empty", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
-        "set0", "set1", "set2", "set3", "set4", "set5", "set5_quiet", "set5_found", "set5_load", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
+/// The names of all scenes.
+pub fn scenes() -> Vec<str> {
+    [
+        "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop", "shelf_gift",
+        "pulse", "pulse_one", "pulse_two", "pulse_done", "pulse_empty", "pulse_many",
+        "talk_work", "talk_done", "talk_ask", "talk_many", "talk_allow", "talk_keys", "talk_far", "talk_call", "talk_new", "talk_with", "talk_hear", "talk_fail", "talk_none",
+        "wing_ask", "wing_note", "wing_near", "peek_ask", "peek_done", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
+        "arrest", "arrest_charge", "arrest_jolt60", "arrest_jolt260", "arrest_back", "arrest_lost", "wing_arrest", "wing_soon_now",
+        "set0", "set1", "set2", "set2_plug", "set3", "set4", "set5", "set6", "set6_quiet", "set6_found", "set6_load", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",
         "hello0", "hello1", "hello2", "hello3", "lip", "wing_music", "wing_level", "wing_charge", "wing_focus", "wing_held", "wing_soon",
         "wing_pulse", "wing_pulses", "wing_done", "wing_done150", "wing_done250", "wing_done400", "wing_done760", "wing_bleed", "wing_bleed800", "wing_bleed1700", "wing_bleed2130", "wing_bleed2500", "wing_bleed3000", "wing_mouth", "peek", "peek_device",
     ]
+}
+
+/// Draws every scene into `out`. Returns 0 when each picture was written.
+pub fn preview(out: str) -> u8 needs { Mac, ui.WindowHost } {
+    let names = scenes()
     let bad: u8 = 0
     for i in 0..names.len() { if !shoot(names[i], out) { bad = 1 } }
     bad

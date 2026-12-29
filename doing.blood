@@ -1,0 +1,224 @@
+/// What an agent is doing, what it said and what it asks, in words short enough for the notch.
+namespace bloodynotch
+
+/// A question an agent has for you.
+@derive(std.Json)
+pub struct Ask {
+    pub id: str = ""
+    /// "clarify" and "approval" go to Hermes, "keys" to the agent's own screen and "notch" to the tool
+    /// that asked. "screen" and "elsewhere" can only be answered where the agent is.
+    pub kind: str = ""
+    pub text: str = ""
+    /// The command a permission is about.
+    pub more: str = ""
+    pub choices: Vec<str> = []
+    /// When it stops waiting, in Unix milliseconds; 0 when it does not say.
+    pub until: i64 = 0
+    /// More than one choice may be right.
+    pub many: bool = false
+    /// How many questions are open, counting this one.
+    pub left: u64 = 0
+}
+
+pub fn Ask.open(a: Ask) -> bool { !a.id.is_empty() }
+
+/// Whether it can be answered from here.
+pub fn Ask.here(a: Ask) -> bool { a.open() && a.kind != "screen" && a.kind != "elsewhere" }
+
+/// Whether an answer in your own words will do.
+pub fn Ask.free(a: Ask) -> bool { a.kind == "clarify" || a.kind == "notch" }
+
+// ---------------------------------------------------------------- steps
+
+/// "Edits" and "main.blood".
+pub struct Doing { pub verb: str = "", pub on: str = "" }
+
+priv fn has(s: str, any: Vec<str>) -> bool {
+    for w in any { if s.contains(w) { return true } }
+    false
+}
+
+/// What the tool an agent has in its hand does, whichever agent calls it whatever.
+pub fn doing_of(tool: str, on: str) -> Doing {
+    if tool.is_empty() { return Doing {} }
+    let t = tool.lower()
+    if t == "thinking" { return Doing { verb: "Thinks" } }
+    if has(t, ["todo", "plan"]) { return Doing { verb: "Plans its steps" } }
+    if has(t, ["ask", "question", "clarify"]) && !t.contains("task") { return Doing { verb: "Asks you" } }
+    if has(t, ["browser", "computer_use", "screenshot"]) { return Doing { verb: "Uses the browser", on: one_line(on) } }
+    if has(t, ["web", "url", "fetch", "http"]) { return Doing { verb: "Looks up", on: one_line(on) } }
+    if has(t, ["bash", "shell", "exec", "terminal", "command", "stdin"]) { return Doing { verb: "Runs", on: command_of(on) } }
+    if t.contains("skill") { return Doing { verb: "Opens a skill", on: one_line(on) } }
+    if has(t, ["edit", "write", "patch", "replace"]) { return Doing { verb: "Edits", on: file_of(on) } }
+    if has(t, ["read", "view"]) { return Doing { verb: "Reads", on: file_of(on) } }
+    if t == "ls" || has(t, ["grep", "glob", "search", "find", "list"]) { return Doing { verb: "Searches", on: one_line(on) } }
+    if has(t, ["task", "agent", "delegate"]) { return Doing { verb: "Sends a helper", on: one_line(on) } }
+    if t.starts_with("mcp__") { return Doing { verb: "Uses", on: part_of(tool, "__", 1) } }
+    Doing { verb: "Uses", on: tool.clone() }
+}
+
+/// Part `n` of `s`, cut at every `sep`.
+priv fn part_of(s: str, sep: str, n: u64) -> str {
+    let parts = s.split(sep)
+    if n < parts.len() { parts[n].clone() } else { s.clone() }
+}
+
+/// The name of the file in `on`, which may be a path or a whole patch.
+priv fn file_of(on: str) -> str {
+    let at = on.find("File: ") ?? on.len()
+    if at == on.len() { return file_name(one_line(on)) }
+    let ls = full_lines(on[at + 6..])
+    if ls.is_empty() { "" } else { file_name(ls[0]) }
+}
+
+/// A command without the way to its folder.
+priv fn command_of(on: str) -> str {
+    let c = one_line(on)
+    let at = c.find("&& ") ?? c.len()
+    if c.starts_with("cd ") && at < c.len() { c[at + 3..].clone() } else { c }
+}
+
+/// Line breaks and runs of spaces turned into one space.
+priv fn one_line(s: str) -> str { std.text.join(s.split_whitespace(), " ") }
+
+/// The lines of `s` that say something.
+priv fn full_lines(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in s.lines() { let t = l.trim(); if !t.is_empty() { out.push(t) } }
+    out
+}
+
+// ---------------------------------------------------------------- messages
+
+/// A message without its markup: no stars, no backticks, no fences, links by their name.
+pub fn plain(said: str) -> str {
+    let out = ""
+    for raw in said.lines() {
+        let l = raw.trim()
+        if l.starts_with("```") || l.starts_with("|--") || l.starts_with("| --") || l.starts_with("|:-") || l == "---" { continue }
+        let from: u64 = 0
+        while from < l.len() && (l.byte(from) == '#' || l.byte(from) == '>') { from += 1 }
+        let s = l[from..].trim()
+        let item = s.starts_with("- ") || s.starts_with("* ")
+        let body = bare(if item { s[2..].clone() } else { s.clone() })
+        if !out.is_empty() { out.push("\n") }
+        if item { out.push("• ") }
+        out.push(body)
+    }
+    out.trim()
+}
+
+/// One line without stars, backticks and the addresses of links.
+priv fn bare(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let n = s.len()
+    while i < n {
+        let b = s.byte(i)
+        if b == '`' { i += 1; continue }
+        if b == '*' && ((i + 1 < n && s.byte(i + 1) == '*') || (i > 0 && s.byte(i - 1) == '*')) { i += 1; continue }
+        if b == ']' && i + 1 < n && s.byte(i + 1) == '(' {
+            let end = i + 2
+            while end < n && s.byte(end) != ')' { end += 1 }
+            if end < n { i = end + 1; continue }
+        }
+        if b == '[' && linked(s, i) { i += 1; continue }
+        let to = i + 1
+        while to < n && !s.is_char_boundary(to) { to += 1 }
+        out.push(s[i..to])
+        i = to
+    }
+    out
+}
+
+/// Whether the bracket at `at` opens the name of a link.
+priv fn linked(s: str, at: u64) -> bool {
+    let i = at + 1
+    while i + 1 < s.len() {
+        if s.byte(i) == ']' { return s.byte(i + 1) == '(' }
+        if s.byte(i) == '[' { return false }
+        i += 1
+    }
+    false
+}
+
+/// Where the first sentence of `s` ends, at least `least` letters in.
+priv fn sentence_end(s: str, least: u64) -> u64 {
+    let i: u64 = 0
+    while i + 1 < s.len() {
+        let b = s.byte(i)
+        if (b == '.' || b == '!' || b == '?') && s.byte(i + 1) == ' ' && i + 1 >= least { return i + 1 }
+        i += 1
+    }
+    s.len()
+}
+
+/// The sentence that matters: the question at the end when there is one, otherwise how it begins.
+pub fn gist(said: str) -> str {
+    let kept = full_lines(plain(said))
+    if kept.is_empty() { return "" }
+    let last = kept[kept.len() - 1].clone()
+    if last.ends_with("?") {
+        // The last sentence of the last line.
+        let rest = last.clone()
+        loop {
+            let end = sentence_end(rest, 1)
+            if end >= rest.len() { return rest }
+            rest = rest[end..].trim()
+        }
+    }
+    let first = kept[0].clone()
+    // "Done." says too little by itself.
+    first[..sentence_end(first, 14)].clone()
+}
+
+// ---------------------------------------------------------------- screens
+
+/// The number of an answer such as "❯ 2. No", and where its words begin; 0 when the line is none.
+priv fn numbered(line: str) -> (u64, u64) {
+    let i: u64 = 0
+    // A mark in front of the chosen one, whatever it looks like, is at most a few bytes wide.
+    while i < line.len() && i < 6 && !(line.byte(i) >= '1' && line.byte(i) <= '9') {
+        if line.byte(i) < 128 && line.byte(i) != ' ' && line.byte(i) != '>' && line.byte(i) != '*' { return (0, 0) }
+        i += 1
+    }
+    if i + 2 >= line.len() || !(line.byte(i) >= '1' && line.byte(i) <= '9') || line.byte(i + 1) != '.' || line.byte(i + 2) != ' ' { return (0, 0) }
+    ((line.byte(i) - '0').to_u64(), i + 3)
+}
+
+/// An answer without the key that is named behind it, as in "Yes, proceed (y)".
+priv fn without_key(label: str) -> str {
+    let l = label.trim()
+    if !l.ends_with(")") { return l }
+    let at = l.len()
+    while at > 0 && l.byte(at - 1) != '(' { at -= 1 }
+    if at > 1 && l.len() - at <= 10 { l[..at - 1].trim() } else { l }
+}
+
+/// The question on an agent's own screen: numbered answers, and above them what they are about.
+/// Without any it can only be answered there.
+pub fn question_on(screen: str) -> Ask {
+    let ls = screen.lines()
+    let first = ls.len()
+    for i in 0..ls.len() { let (n, _) = numbered(ls[i]); if n == 1 { first = i } }
+    let choices: Vec<str> = []
+    for i in first..ls.len() {
+        let (n, at) = numbered(ls[i])
+        if n == choices.len() + 1 && n <= 4 { choices.push(without_key(ls[i][at..])) }
+    }
+    if choices.len() < 2 { return Ask { id: "elsewhere", kind: "elsewhere" } }
+    // The nearest line that asks, and either what stands between it and the answers or what leads to it.
+    let least = if first > 5 { first - 5 } else { 0 }
+    let at = first
+    for i in least..first { if ls[i].ends_with("?") { at = i } }
+    let text = if at < first { ls[at].clone() } else if first > 0 { ls[first - 1].clone() } else { "" }
+    let from = if at + 1 < first { at + 1 } else if at > 3 { at - 3 } else { 0 }
+    let to = if at + 1 < first { first } else { at }
+    let more = ""
+    for i in from..to {
+        if at == first || i == at { continue }
+        if !more.is_empty() { more.push("\n") }
+        more.push(ls[i])
+    }
+    Ask { id: "${text}|${more}|${choices.len()}", kind: "keys", text: text.clone(), more, choices, left: 1 }
+}

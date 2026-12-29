@@ -332,6 +332,7 @@ priv fn draw_shelf(s: State, w: f32, mut v: ui.View<Msg>) {
         }
         v.col("send", ui.Box { w: .Hug, gap: 6.0, align: .End }) { mut v =>
             pill("air", "dot.radiowaves.left.and.right", "AirDrop", .Red, Msg.AirDrop, mut v)
+            if !homes(s).is_empty() { pill("give", "", "To Hermes", .Quiet, Msg.GiveShelf, mut v) }
             pill("clear", "", "Clear", .Ghost, Msg.ClearShelf, mut v)
         }
     }
@@ -367,22 +368,33 @@ priv fn draw_filed(s: State, i: u64, mut v: ui.View<Msg>) {
     }
 }
 
-/// The basin that fills while a file is held over it.
+/// Where files go: onto the shelf, or into the hands of an agent when there is one.
 priv fn draw_drop_zone(s: State, w: f32, top: f32, mut v: ui.View<Msg>) {
     let bw = w - 40.0
     let bh = body_h(s) - 34.0
-    let k = v.spring("fill", if s.over { 1.0 } else if s.dragging { 0.3 } else { 0.0 }, motion.REFLOW)
-    let basin = v.style(ui.Style { bg: .Some(surf(0.075)), radius: 16.0, squircle: true, clip_children: true })
-    v.col("zone", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 20.0, top } }) { mut v =>
-        v.stack("basin", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, style: basin }) { mut v =>
-            if k > 0.002 {
-                v.canvas("back", ui.Size { w: bw, h: bh }) { mut c, _ => paint_pool(mut c, bw, bh, bh - (bh + 8.0) * k - 5.0, s.t * 0.8, 4.0, 180.0, clot(1.0)) }
-                v.canvas("fore", ui.Size { w: bw, h: bh }) { mut c, _ => paint_pool(mut c, bw, bh, bh - (bh + 8.0) * k, s.t, 3.4, 0.0, blood(1.0)) }
-            }
-            v.col("say", ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
-                v.text("t", if s.dragging { "Drop it in" } else { "The shelf is empty" }, text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
-                v.text("s", if s.dragging { "It stays until you drag it out again." } else { "Drag files onto the notch. They wait here, even after a restart." }, text_st(if s.over { ink() } else { ink_2() }, font(12.0), mut v))
-            }
+    v.row("zone", ui.Box { w: .Fixed { pt: w }, gap: 8.0, pad: ui.Insets { left: 20.0, top } }) { mut v =>
+        if s.dragging && !homes(s).is_empty() {
+            let half = (bw - 8.0) / 2.0
+            basin("keep", "Keep it here", "It stays until you drag it out again.", half, bh, s.over, s, mut v)
+            basin("gift", "Give it to Hermes", "Then say what to do with it.", half, bh, s.gift, s, mut v)
+        }
+        else if s.dragging { basin("keep", "Drop it in", "It stays until you drag it out again.", bw, bh, s.over, s, mut v) }
+        else { basin("keep", "The shelf is empty", "Drag files onto the notch. They wait here, even after a restart.", bw, bh, false, s, mut v) }
+    }
+}
+
+/// A basin that fills while a file is held over it.
+priv fn basin(key: str, label: str, sub: str, w: f32, h: f32, hot: bool, s: State, mut v: ui.View<Msg>) {
+    let k = v.spring("fill_${key}", if hot { 1.0 } else if s.dragging { 0.3 } else { 0.0 }, motion.REFLOW)
+    let st = v.style(ui.Style { bg: .Some(surf(0.075)), radius: 16.0, squircle: true, clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }) { mut v =>
+        if k > 0.002 {
+            v.canvas("back", ui.Size { w, h }) { mut c, _ => paint_pool(mut c, w, h, h - (h + 8.0) * k - 5.0, s.t * 0.8, 4.0, 180.0, clot(1.0)) }
+            v.canvas("fore", ui.Size { w, h }) { mut c, _ => paint_pool(mut c, w, h, h - (h + 8.0) * k, s.t, 3.4, 0.0, blood(1.0)) }
+        }
+        v.col("say", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 4.0, align: .Center, justify: .Center }) { mut v =>
+            v.text("t", label, text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+            v.text("s", sub, text_st(if hot { ink() } else { ink_2() }, font(12.0), mut v))
         }
     }
 }

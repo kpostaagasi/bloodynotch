@@ -1,0 +1,254 @@
+/// An app that has stopped answering: its line goes flat beside the notch, and a shock from there
+/// quits it and opens it again.
+namespace bloodynotch
+
+/// The app, as the bridge reports it.
+@derive(std.Json)
+pub struct Patient {
+    pub pid: u64 = 0
+    pub app: str = ""
+    pub path: str = ""
+    /// When it last answered, in Unix milliseconds.
+    pub since: i64 = 0
+}
+
+/// How it is doing.
+@derive(Copy, Eq, std.Show)
+pub enum Care {
+    /// Everybody is fine.
+    None
+    Silent
+    /// The button is held down and the charge builds up.
+    Charging
+    /// Quit, and on its way back.
+    Shocked
+    /// It answers again.
+    Back
+    /// It is gone and could not be opened.
+    Lost
+}
+
+/// How long the button has to be held, and how long the shock is seen, in milliseconds.
+pub const CHARGE_MS: i64 = 1_100
+const JOLT_MS: i64 = 620
+/// How long the outcome stays beside the closed notch.
+const OUTCOME_MS: i64 = 6_000
+
+pub fn arrested(s: State) -> bool { !(s.care is .None) }
+
+/// Milliseconds since its state last changed.
+priv fn in_care(s: State) -> i64 { s.ms - s.care_from }
+
+/// How far the charge has built up, 0 to 1.
+pub fn charge(s: State) -> f32 { if s.care is .Charging { ui.clamp01(in_care(s).to_f32() / CHARGE_MS.to_f32()) } else { 0.0 } }
+
+/// The shock itself, 1 when it hits and 0 once it is over.
+priv fn jolt(s: State) -> f32 { if s.care is .Shocked { ui.clamp01(1.0 - in_care(s).to_f32() / JOLT_MS.to_f32()) } else { 0.0 } }
+
+/// Whether the monitor needs every frame it can get.
+pub fn shaking(s: State) -> bool { s.care is .Charging || jolt(s) > 0.0 }
+
+/// The seconds in which its heart beat: up to its last answer, and again from the moment it is back.
+pub fn heart_of(s: State) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let now = s.ms / 1_000
+    for k in 0..MEMORY + 1 {
+        let sec = now - MEMORY + k
+        // A beat has its peak a little before the middle of its second.
+        let peak = sec * 1_000 + 445
+        if peak <= s.patient.since || (s.care is .Back && peak >= s.care_from) { out.push(sec) }
+    }
+    out
+}
+
+/// What the bridge says about apps that don't answer. Returns whether it was about that.
+pub fn nurse(mut s: State, e: str) -> bool {
+    if e.starts_with("silent:") {
+        let p: Patient = std.json.decode(e[7..]) ?? Patient {}
+        // One patient at a time, and nobody who is to be left alone.
+        if p.pid == 0 || p.pid == s.spared || s.care is .Silent | .Charging | .Shocked { return true }
+        let app = p.app.clone()
+        s.patient = p
+        treat(mut s, .Silent)
+        tell_of(mut s, "waveform.path.ecg", "${app} has no pulse")
+        return true
+    }
+    let end = e.starts_with("ended:")
+    if end || e.starts_with("woke:") {
+        let pid = std.num.parse_u64(e[if end { 6 } else { 5 }..]) ?? 0
+        if pid == s.spared { s.spared = 0 }
+        if pid != s.patient.pid || !(s.care is .Silent | .Charging) { return true }
+        s.shocked = false
+        treat(mut s, if end { .None } else { .Back })
+        if end && s.page is .Arrest { s.page = .Now }
+        if !end { tell_of(mut s, "waveform.path.ecg", "${s.patient.app} woke up by itself") }
+        return true
+    }
+    if e.starts_with("alive:") {
+        if !(s.care is .Shocked) { return true }
+        s.shocked = true
+        treat(mut s, .Back)
+        tell_of(mut s, "waveform.path.ecg", "${s.patient.app} is alive again")
+        return true
+    }
+    if e == "lost" {
+        if !(s.care is .Shocked) { return true }
+        treat(mut s, .Lost)
+        tell_of(mut s, "waveform.path.ecg", "${s.patient.app} did not come back")
+        return true
+    }
+    false
+}
+
+priv fn treat(mut s: State, c: Care) {
+    s.care = c
+    s.care_from = s.ms
+}
+
+/// One line under the closed notch. Over an open panel the page says it.
+priv fn tell_of(mut s: State, icon: str, text: str) { if s.phase is .Idle { peek(mut s, icon, text, "") } }
+
+/// The button went down or up. Letting go early only drains the charge.
+pub fn hold(mut s: State, down: bool) {
+    if down { if s.care is .Silent { treat(mut s, .Charging) } }
+    else if s.care is .Charging { treat(mut s, .Silent) }
+}
+
+/// Quits the app and opens it again.
+priv fn shock(mut s: State) needs { Mac } {
+    treat(mut s, .Shocked)
+    let _ = Mac.send("shock", "${s.patient.pid}:${s.patient.path}")
+}
+
+/// Nobody has to be saved: the notch stops talking about this app until it answers again.
+priv fn spare(mut s: State) needs { Mac } {
+    s.spared = s.patient.pid
+    treat(mut s, .None)
+    if s.phase is .Open { enter(mut s, .Idle) }
+}
+
+/// Forgets the patient once there is nothing left to do and to see.
+priv fn discharge(mut s: State) {
+    if !(s.care is .Back | .Lost) || s.phase is .Open || in_care(s) < OUTCOME_MS { return }
+    treat(mut s, .None)
+    if s.page is .Arrest { s.page = .Now }
+}
+
+// ---------------------------------------------------------------- page
+
+const MON_X: f32 = 284.0
+const MON_H: f32 = 116.0
+
+priv fn draw_arrest(s: State, w: f32, mut v: ui.View<Msg>) {
+    let nh = s.geo.notch_h
+    let app = s.patient.app
+    let out = std.num.max((s.ms - s.patient.since) / 1_000, 1)
+    let col: f32 = MON_X - 20.0 - 22.0
+    let head = match s.care {
+        .Back => if s.shocked { "${app} is alive again" } else { "${app} woke up by itself" }
+        .Lost => "${app} did not come back"
+        .Shocked => "Clear!"
+        _ => "${app} has no pulse"
+    }
+    let say = match s.care {
+        .Back => if s.shocked { "One shock was enough. Its heart beats again." } else { "It was only holding its breath." }
+        .Lost => "It was quit, but macOS could not open it again."
+        .Shocked => "${app} quits and opens again."
+        _ => "No answer for ${span(out)}. A shock quits it and opens it again. What it has not saved may be lost."
+    }
+    v.col("said", ui.Box { w: .Fixed { pt: w }, gap: 4.0, pad: ui.Insets { left: 20.0, top: nh + 15.0 } }) { mut v =>
+        line("t", head, col, ink(), font(14.5, ui.FACE_SEMIBOLD), mut v)
+        v.text_box("s", say, .Fixed { pt: col }, .Hug, text_st(ink_2(), font(12.0), mut v))
+    }
+    v.col("low", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: nh + PAGE_H }, justify: .End }) { mut v =>
+        v.row("do", ui.Box { w: .Hug, gap: 6.0, align: .Center, pad: ui.Insets { left: 20.0, bottom: 15.0 } }) { mut v =>
+            if s.care is .Silent | .Charging {
+                draw_paddle(s, mut v)
+                if s.care is .Silent { pill("be", "", "Let it be", .Ghost, Msg.Spare, mut v) }
+            } else if s.care is .Lost { pill("again", "", "Try again", .Red, Msg.Shock, mut v) }
+        }
+    }
+    let room = w - MON_X - 20.0
+    let box_st = v.style(ui.Style { bg: .Some(surf(0.06 + 0.5 * jolt(s) * jolt(s) * jolt(s))), radius: 14.0, squircle: true, clip_children: true })
+    v.col("right", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: MON_X, top: nh + 16.0 } }) { mut v =>
+        v.row("mon", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: MON_H }, gap: 10.0, align: .Center, pad: ui.Insets { left: 16.0, right: 10.0 }, style: box_st }) { mut v =>
+            draw_body(s, mut v)
+            let tw = room - 16.0 - 10.0 - 48.0 - 10.0
+            draw_monitor(s, tw, MON_H, SWEEP, 2.4, mut v)
+        }
+    }
+}
+
+/// The app's icon. It is pale without a pulse, jumps with the shock and beats when it is back.
+priv fn draw_body(s: State, mut v: ui.View<Msg>) {
+    let j = jolt(s)
+    let u = 1.0 - j
+    let beat = if s.care is .Back { squeeze(s.ms % 1_000 - 375) } else { 0.0 }
+    let jump = if j > 0.0 { std.f32.sin(u * PI * 5.0) * j * j } else { 0.0 }
+    let st = v.style(ui.Style { scale: 1.0 + 0.16 * std.f32.abs(jump) + 0.07 * beat, rotation: 0.16 * jump, opacity: if s.care is .Back { 1.0 } else { 0.5 + 0.5 * j } })
+    v.row("body", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: st }) { mut v => app_icon("i", s.patient.path, 48.0, mut v) }
+}
+
+/// The monitor: a flat line, the shock across it, and the beats that come after.
+priv fn draw_monitor(s: State, w: f32, h: f32, secs: u64, thick: f32, mut v: ui.View<Msg>) {
+    let beats = heart_of(s)
+    let y = h * 0.60
+    let amp = h * 0.38
+    let j = jolt(s)
+    v.stack("trace", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } }) { mut v =>
+        if j > 0.0 { v.canvas("j", ui.Size { w, h }) { mut c, _ => paint_jolt(mut c, w, h, j, thick) } }
+        else {
+            v.canvas("t", ui.Size { w, h }) { mut c, _ => paint_trace(mut c, w, y, amp, thick, secs, beats, s.ms) }
+            v.canvas("pen", ui.Size { w, h }) { mut c, _ => paint_pen(mut c, w, y, amp, thick + 1.4, secs, beats, s.ms) }
+        }
+    }
+}
+
+/// Heights of the peaks a shock leaves on the monitor.
+const PEAKS: [f32; 9] = [0.35, -0.8, 1.0, -0.95, 0.7, -1.0, 0.9, -0.55, 0.3]
+
+/// Far more than a heart could do, and gone at once.
+priv fn paint_jolt(mut c: ui.canvas.Ctx, w: f32, h: f32, k: f32, thick: f32) {
+    let y = h * 0.52
+    let amp = h * 0.44 * k * k
+    let st = stroke(thick + 0.6 * k, ui.Color.mix_srgb(blood(1.0), ink(), k * k))
+    let wide = w / 10.0
+    let from = pt(0.0, y)
+    for i in 0..9u64 {
+        let to = pt(wide * (i + 1).to_f32(), y + amp * PEAKS[i])
+        c.line(from, to, st)
+        from = to
+    }
+    c.line(from, pt(w, y), st)
+}
+
+const PADDLE_W: f32 = 126.0
+const PADDLE_H: f32 = 30.0
+
+/// The button that has to be held. It fills with blood while it is, and drains when it is let go early.
+priv fn draw_paddle(s: State, mut v: ui.View<Msg>) {
+    let on = s.care is .Charging
+    let k = v.spring("charge", charge(s), if on { motion.SNAP } else { motion.REFLOW })
+    let st = v.style(ui.Style { bg: .Some(clot(1.0)), hover_bg: .Some(ui.Color.mix_srgb(clot(1.0), blood(1.0), 0.28)), corners: ui.CornerShape.Capsule, clip_children: true })
+    v.stack("hold", ui.Box { w: .Fixed { pt: PADDLE_W }, h: .Fixed { pt: PADDLE_H }, style: st }) { mut v =>
+        // A press from a screen reader has no end, so it charges all the way.
+        v.on_click(Msg.Hold { down: true })
+        v.on_drag { e => if e.kind is .Start { .Some(Msg.Hold { down: true }) } else if e.kind is .End | .Cancel { .Some(Msg.Hold { down: false }) } else { .None } }
+        v.describe_click_label("Quit ${s.patient.app} and open it again")
+        if k > 0.004 { v.canvas("fill", ui.Size { w: PADDLE_W, h: PADDLE_H }) { mut c, _ => paint_charge(mut c, PADDLE_W, PADDLE_H, k, s.t) } }
+        v.row("l", ui.Box { w: .Fixed { pt: PADDLE_W }, h: .Fixed { pt: PADDLE_H }, align: .Center, justify: .Center }) { mut v =>
+            v.text("t", if on { "Keep holding" } else { "Hold to shock" }, cap_st(ink(), font(12.0, ui.FACE_SEMIBOLD), mut v))
+        }
+    }
+}
+
+/// Blood that has come in from the left as far as `k`, with a front that sways.
+priv fn paint_charge(mut c: ui.canvas.Ctx, w: f32, h: f32, k: f32, t: f32) {
+    let n: u64 = 8
+    let tall = h / n.to_f32()
+    let x = -6.0 + (w + 12.0) * k
+    for i in 0..n {
+        let y = tall * (i.to_f32() + 0.5)
+        c.line(pt(-8.0, y), pt(x + swell(y * 5.0, t * 3.0, 3.2), y), stroke(tall + 1.6, blood(1.0)))
+    }
+}

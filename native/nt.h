@@ -52,8 +52,37 @@ void pulse_run(BOOL on);
 /// Terminals and apps to report on even when no agent lives there.
 void pulse_watch(NSArray<NSString *> *idents);
 NSDictionary *pulse_behind(pid_t pid);
-/// Opens a terminal on a session of Herdr Core, such as "oracle/t7".
-void pulse_attach(NSString *address);
+/// Looks at everybody again in a moment instead of within the next second.
+void pulse_soon(void);
+
+/// Herdr Core: its agents, their questions, and the answers. Runs once a second while agents are watched.
+void herdr_tick(NSSet<NSString *> *agents);
+void herdr_stop(void);
+BOOL herdr_here(void);
+NSArray<NSDictionary *> *herdr_lives(void);
+/// "answer", "write", "read", "stop" and "open"; see talk.blood.
+void herdr_do(NSDictionary *message);
+/// Opens a terminal on a session, such as "oracle/t7".
+void herdr_attach(NSString *address);
+
+/// Adds what the agent in `v` is doing, from its own journal: "title", "tool", "on", "said", "full", "ask".
+void steps_fill(NSMutableDictionary *v, pid_t pid, long long born);
+
+/// Connects to Hermes Agent on this Mac and on the machines named in `far`. `allow` is what Hermes may
+/// do with the notch. Sends `links:`, `lines:`, `sent:`, `unsent:` and, when Hermes wants something of
+/// the notch, `hermes:`.
+void hermes_run(BOOL on, NSArray<NSString *> *far, NSArray<NSString *> *allow);
+/// Once a second while it runs.
+void hermes_tick(void);
+void hermes_quit(void);
+BOOL hermes_linked(void);
+/// The chats at work, in the form `pulse:` has them.
+NSArray<NSDictionary *> *hermes_lives(void);
+/// "answer", "write", "read", "stop", "open" and "done"; see talk.blood.
+void hermes_do(NSDictionary *message);
+
+/// The kept picture of a window as JPEG, nil when there is none.
+NSData *window_picture(uint32_t wid);
 
 /// Sends `lidhere:<degrees>` at the start, `lid:<degrees>` while the lid moves and
 /// `lidstill:<degrees>` once it has stopped.
@@ -73,3 +102,22 @@ void flat_tone(void);
 /// "installing" or "failed".
 void update_run(BOOL daily);
 void update_look(BOOL take);
+
+/// A line to write in, over the notch. Sends `draft:` with the text, `say` for Return, `hush` for Esc, `tab`
+/// and `unfield` when the keyboard went elsewhere. An empty frame takes it away.
+void field_show(NSRect frame, NSString *hint);
+void field_set(NSString *text);
+/// Turns speech into text on this Mac. Sends `ear:on`, `heard:`, `ear:off`, `ear:no`.
+void ear_open(NSString *language);
+void ear_close(void);
+NSArray<NSString *> *ear_languages(void);
+
+/// Watches whether the app in front still answers. Sends `silent:`, `woke:`, `ended:`.
+void vital_run(BOOL on);
+/// Quits an app that does not answer and opens it again. Sends `alive:<pid>` or `lost`.
+void vital_shock(pid_t pid, NSString *path);
+
+/// Watches for windows carried to the notch by hand. Sends `hand:near`, `hand:far`, `hand:drop`.
+void hand_run(BOOL on);
+/// Where the window that was just dropped had been picked up, y down.
+BOOL hand_home(CGWindowID wid, CGRect *frame);

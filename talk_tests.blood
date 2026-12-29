@@ -1,0 +1,449 @@
+/// Conversations: questions, answers, tasks, and what Hermes does with the notch by itself.
+namespace bloodynotch
+
+/// Writes down what the bridge is told.
+priv layer Overheard: Mac needs { Mac, std.sys.Fs } {
+    fn send(cmd: [u8], arg: [u8]) -> u64 {
+        let old = try { std.sys.Fs.read_text("/sent")? } catch { _ => "" }
+        let _ = try { std.sys.write_text("/sent", "${old}${std.text.from_utf8_lossy(cmd)} ${std.text.from_utf8_lossy(arg)}\n")? } catch { _ => {} }
+        1
+    }
+    ..
+}
+
+/// What the bridge was told since the last time somebody asked.
+priv fn told() -> str needs { std.sys.Fs } {
+    let all = try { std.sys.Fs.read_text("/sent")? } catch { _ => "" }
+    let _ = try { std.sys.write_text("/sent", "")? } catch { _ => {} }
+    all
+}
+
+const CHAT: str = "hm:mac/9"
+
+priv fn with_hermes() -> State needs { Mac, std.sys.Fs } {
+    let s = rested()
+    s.ms = 1_000_000
+    event(mut s, "links:[{\"name\":\"mac\",\"label\":\"This Mac\",\"on\":true,\"state\":\"ready\",\"plugin\":true},{\"name\":\"studio\",\"label\":\"studio\",\"far\":true,\"on\":true,\"state\":\"ready\"}]")
+    s
+}
+
+/// One look at the chat of Hermes.
+priv fn chat(mut s: State, says: str, ask: Ask = Ask {}, said: str = "") needs { Mac, std.sys.Fs } {
+    let v = Vital { id: CHAT, name: "hermes", path: "/h.app", machine: "", says: says.clone(), wrote: s.ms, title: "Dinner", said: said.clone(), ask: ask.clone() }
+    look(mut s, v)
+}
+
+priv fn look(mut s: State, v: Vital) needs { Mac, std.sys.Fs } {
+    let all: Vec<Vital> = [v.clone()]
+    event(mut s, "pulse:${std.json.encode(all)}")
+}
+
+priv fn seat() -> Ask { Ask { id: "q1", kind: "clarify", text: "Which seat?", choices: ["Window", "Aisle"], left: 1 } }
+priv fn delete_it() -> Ask { Ask { id: "p1", kind: "approval", text: "Delete files", more: "rm -rf build", choices: ["Allow once", "Always", "Deny"], left: 1 } }
+
+test "the key opens a line to a new agent and Return sends it off" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "talk")
+        assert talking(s) && composing(s) && s.talk.writing && s.talk.keys && !line_box(s).is_empty()
+        event(mut s, "draft:Book a table")
+        // The pointer never was here, so nothing closes when it is elsewhere.
+        event(mut s, "leave")
+        assert talking(s)
+        let _ = told()
+        event(mut s, "say")
+        let sent = told()
+        assert sent.contains("\"act\":\"write\"") && sent.contains("\"link\":\"mac\"") && sent.contains("Book a table")
+        assert s.phase is .Idle && s.talk.draft.is_empty() && line_box(s).is_empty()
+        event(mut s, "sent:{\"id\":\"${CHAT}\",\"wid\":0}")
+        assert s.mine.contains(CHAT)
+    }
+}
+
+test "the next task goes to the machine that was written to last" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "talk")
+        event(mut s, "tab")
+        assert s.talk.to == "new:studio"
+        event(mut s, "draft:Look at the logs")
+        event(mut s, "tab")
+        assert s.talk.to == "new:mac" && s.talk.draft == "Look at the logs"
+        event(mut s, "tab")
+        event(mut s, "say")
+        assert load_settings("/settings.json").home == "studio"
+        event(mut s, "talk")
+        assert s.talk.to == "new:studio" && s.talk.draft.is_empty()
+    }
+}
+
+test "held down, the key listens until it is let go" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "tongues:[\"tr-TR\",\"en-US\"]")
+        event(mut s, "talk")
+        let _ = told()
+        event(mut s, "talk:hold")
+        assert s.ear is .Waking && told().contains("ear tr-TR")
+        event(mut s, "ear:on")
+        event(mut s, "heard:Yarın")
+        event(mut s, "heard:Yarın saat dokuzda uyandır")
+        assert s.talk.draft == "Yarın saat dokuzda uyandır"
+        event(mut s, "talk:up")
+        assert told().contains("ear \n")
+        event(mut s, "ear:off")
+        assert s.ear is .Off && talking(s) && s.talk.writing
+        // What is said next is added.
+        event(mut s, "talk:hold")
+        event(mut s, "ear:on")
+        event(mut s, "heard:lütfen")
+        assert s.talk.draft == "Yarın saat dokuzda uyandır lütfen"
+    }
+}
+
+test "Return waits for the last words" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "talk")
+        event(mut s, "talk:hold")
+        event(mut s, "ear:on")
+        event(mut s, "heard:Call")
+        let _ = told()
+        event(mut s, "say")
+        assert !told().contains("\"act\":\"write\"") && talking(s)
+        event(mut s, "heard:Call Ada")
+        event(mut s, "ear:off")
+        assert told().contains("Call Ada") && s.phase is .Idle
+    }
+}
+
+test "a question shows beside the notch, and its number answers it" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        chat(mut s, "working")
+        assert wing(s) is .Pulse
+        chat(mut s, "working", seat())
+        assert wing(s) is .Ask && peeking(s) && s.peek_text == "Hermes asks" && s.peek_sub == "Which seat?"
+        assert beating(s) == 0
+        event(mut s, "talk")
+        assert talking(s) && s.talk.to == CHAT && s.talk.writing
+        let _ = told()
+        event(mut s, "draft:2")
+        let sent = told()
+        assert sent.contains("\"act\":\"answer\"") && sent.contains("\"picks\":[1]") && sent.contains("\"ask\":\"q1\"")
+        assert s.phase is .Idle && !(wing(s) is .Ask)
+        // A report from before the answer changes nothing; one long after it does.
+        chat(mut s, "working", seat())
+        assert !(wing(s) is .Ask)
+        s.ms += ANSWER_MS
+        chat(mut s, "working", seat())
+        assert wing(s) is .Ask
+    }
+}
+
+test "a question can be answered in your own words" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        chat(mut s, "working", seat())
+        event(mut s, "talk")
+        event(mut s, "draft:Whatever is quiet")
+        let _ = told()
+        event(mut s, "say")
+        let sent = told()
+        assert sent.contains("Whatever is quiet") && sent.contains("\"ask\":\"q1\"")
+    }
+}
+
+test "a permission takes a digit and no words" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        chat(mut s, "working", delete_it())
+        event(mut s, "talk")
+        sync_talk(mut s)
+        assert talking(s) && !s.talk.writing && s.talk.digits && line_box(s).is_empty()
+        let _ = told()
+        event(mut s, "digit:9")
+        assert !told().contains("answer") && talking(s)
+        event(mut s, "digit:3")
+        assert told().contains("\"picks\":[2]") && s.phase is .Idle && !s.talk.digits
+    }
+}
+
+test "several answers are ticked first and sent together" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let q = seat()
+        q.many = true
+        chat(mut s, "working", q)
+        event(mut s, "enter")
+        assert talking(s) && s.talk.to == CHAT
+        choose(mut s, 0)
+        choose(mut s, 1)
+        choose(mut s, 0)
+        assert s.talk.picks.len() == 1 && s.talk.picks[0] == 1
+        let _ = told()
+        event(mut s, "say")
+        assert told().contains("\"picks\":[1]")
+        // The pointer is here, so the conversation stays.
+        assert talking(s) && s.talk.picks.is_empty()
+    }
+}
+
+test "a permission of Claude Code in another terminal is answered with its key" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let v = Vital { id: "hc:studio/t7", name: "claude", machine: "studio", says: "working", blocked: true, screen: "Do you want to proceed?\n❯ 1. Yes\n2. No, and tell Claude what to do differently (esc)" }
+        look(mut s, v)
+        assert wing(s) is .Ask
+        event(mut s, "talk")
+        let _ = told()
+        event(mut s, "digit:1")
+        let sent = told()
+        assert sent.contains("\"to\":\"hc:studio/t7\"") && sent.contains("\"key\":\"1\"") && sent.contains("\"label\":\"Yes\"")
+    }
+}
+
+test "a window handed over goes along, and comes back when the work is done" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = swallowed()
+        s.ms = 1_000_000
+        event(mut s, "links:[{\"name\":\"mac\",\"on\":true,\"state\":\"ready\"}]")
+        event(mut s, "talk")
+        assert talking(s) && s.talk.wid == 7
+        event(mut s, "draft:Sum this up")
+        let _ = told()
+        event(mut s, "say")
+        let sent = told()
+        assert sent.contains("\"wid\":7") && sent.contains("[Window of Safari: Funds]")
+        event(mut s, "sent:{\"id\":\"${CHAT}\",\"wid\":7}")
+        assert s.items.len() == 1 && s.items[0].wait_life == CHAT && s.talk.wid == 0
+        chat(mut s, "working")
+        s.ms += 3_000
+        chat(mut s, "still", Ask {}, "Three funds did well. The rest did not.")
+        assert s.queue.contains(7)
+        next_return(mut s)
+        event(mut s, "cover")
+        event(mut s, "played")
+        assert s.items.is_empty() && s.phase is .Idle && peeking(s) && s.peek_sub == "Three funds did well."
+    }
+}
+
+test "Esc gives the window straight back and keeps the words" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = swallowed()
+        event(mut s, "links:[{\"name\":\"mac\",\"on\":true,\"state\":\"ready\"}]")
+        event(mut s, "talk")
+        event(mut s, "draft:Sum this up")
+        event(mut s, "hush")
+        assert s.phase is .Spitting && s.talk.wid == 0 && s.talk.draft == "Sum this up"
+    }
+}
+
+test "the front window can be taken along while writing" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "talk")
+        event(mut s, "draft:What is this")
+        take_window(mut s)
+        assert s.phase is .Shooting && s.talk.taking
+        event(mut s, "shot:7")
+        event(mut s, "cover")
+        event(mut s, "played")
+        assert talking(s) && s.talk.wid == 7 && s.talk.writing && s.talk.draft == "What is this"
+    }
+}
+
+test "what did not arrive stands in the line again" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "talk")
+        event(mut s, "draft:Book a table")
+        event(mut s, "say")
+        event(mut s, "unsent:Hermes is out of reach.")
+        assert s.talk.draft == "Book a table" && s.talk.failed == "Hermes is out of reach." && peeking(s)
+        event(mut s, "talk")
+        assert talking(s) && s.talk.draft == "Book a table"
+    }
+}
+
+test "words left unsent wait in their own conversation" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        chat(mut s, "still")
+        event(mut s, "enter")
+        turn_to(mut s, CHAT)
+        event(mut s, "draft:And the wine")
+        compose(mut s)
+        assert s.talk.draft.is_empty()
+        event(mut s, "draft:Something new")
+        turn_to(mut s, CHAT)
+        assert s.talk.draft == "And the wine"
+        compose(mut s)
+        assert s.talk.draft == "Something new"
+    }
+}
+
+test "files dropped on the right half go to Hermes" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "drag:on")
+        event(mut s, "drag:gift")
+        assert s.gift && !s.over
+        event(mut s, "gift:[\"/a/contract.pdf\"]")
+        event(mut s, "drag:off")
+        assert talking(s) && composing(s) && s.talk.files.len() == 1 && s.shelf.is_empty()
+        event(mut s, "draft:Read this")
+        let _ = told()
+        event(mut s, "say")
+        assert told().contains("contract.pdf") && s.talk.files.is_empty()
+        s.links = []
+        event(mut s, "drag:on")
+        event(mut s, "drag:gift")
+        assert s.over && !s.gift
+    }
+}
+
+priv fn calls(mut s: State, c: Call) needs { Mac, std.sys.Fs } { event(mut s, "hermes:${std.json.encode(c)}") }
+
+test "Hermes leaves a note, and it stays until it was seen" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let _ = told()
+        calls(mut s, Call { call: "c1", action: "say", text: "The backup is done.", link: "mac", session_id: "9" })
+        assert told().contains("\"ok\":true") && s.notes.len() == 1 && peeking(s) && s.peek_sub == "The backup is done."
+        s.ms += 10_000
+        assert wing(s) is .Note
+        event(mut s, "enter")
+        assert s.page is .Pulse && entries(s).len() == 1
+        event(mut s, "leave")
+        assert unread(s) == 0 && !(wing(s) is .Note)
+    }
+}
+
+test "Hermes asks through its tool and hears the answer" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        calls(mut s, Call { call: "c2", action: "ask", text: "Send it now?", choices: ["Now", "Monday"], expires_in: 60, link: "mac" })
+        assert wing(s) is .Ask && s.calls.len() == 1
+        event(mut s, "talk")
+        assert talking(s) && s.talk.to == "call:c2"
+        let _ = told()
+        event(mut s, "draft:2")
+        let sent = told()
+        assert sent.contains("\"act\":\"done\"") && sent.contains("\"result\":\"Monday\"") && sent.contains("\"call\":\"c2\"")
+        assert s.calls.is_empty() && s.phase is .Idle
+    }
+}
+
+test "a question nobody waits for any more goes away" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        calls(mut s, Call { call: "c3", action: "ask", text: "Still there?", expires_in: 60, link: "mac" })
+        calls(mut s, Call { call: "c4", action: "ask", text: "And now?", expires_in: 90, link: "mac" })
+        calls(mut s, Call { call: "c3", action: "cancel", link: "mac" })
+        assert s.calls.len() == 1
+        s.ms += 91_000
+        forget_calls(mut s)
+        assert s.calls.is_empty() && !(wing(s) is .Ask)
+    }
+}
+
+test "windows are off limits for Hermes until the user says so" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let _ = told()
+        calls(mut s, Call { call: "c5", action: "hold", app: "Safari", minutes: 20, link: "mac" })
+        assert told().contains("\"ok\":false") && s.phase is .Idle && s.calls.is_empty()
+        s.settings.hands = true
+        calls(mut s, Call { call: "c6", action: "hold", app: "safari", minutes: 20, link: "mac" })
+        assert s.phase is .Shooting && !told().contains("\"act\":\"done\"")
+        event(mut s, "shot:7")
+        event(mut s, "cover")
+        event(mut s, "played")
+        // Nobody is asked when it comes back: Hermes said so already.
+        assert s.phase is .Idle && s.items.len() == 1 && s.items[0].at == s.now.secs + 1_200
+        assert told().contains("\"ok\":true")
+        calls(mut s, Call { call: "c7", action: "state", link: "mac" })
+        assert told().contains("Safari")
+        calls(mut s, Call { call: "c8", action: "release", app: "Notes", link: "mac" })
+        assert told().contains("\"ok\":false") && s.queue.is_empty()
+        calls(mut s, Call { call: "c9", action: "release", link: "mac" })
+        assert told().contains("\"ok\":true") && s.queue.contains(7)
+    }
+}
+
+test "a window Hermes wants that is not there is reported, not asked for" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        s.settings.hands = true
+        let _ = told()
+        calls(mut s, Call { call: "d1", action: "hold", app: "Photos", link: "mac" })
+        assert told().contains("No window of Photos is open.") && s.phase is .Idle && s.serving.is_empty()
+    }
+}
+
+test "Hermes starts a focus session" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        s.settings.hands = true
+        calls(mut s, Call { call: "d2", action: "focus", minutes: 50, link: "mac" })
+        all_shot(mut s)
+        event(mut s, "cover")
+        let _ = told()
+        event(mut s, "played")
+        assert s.phase is .Idle && focus_left(s) == 3_000 && s.serving.is_empty()
+        assert told().contains("3 in the notch")
+    }
+}
+
+test "whoever was sent off from here reports back even after a second" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "talk")
+        event(mut s, "draft:How late is it in Tokyo")
+        event(mut s, "say")
+        event(mut s, "sent:{\"id\":\"${CHAT}\",\"wid\":0}")
+        chat(mut s, "working")
+        s.ms += 1_000
+        chat(mut s, "still", Ask {}, "It is 21:40 in Tokyo.")
+        assert flatlined(s) == 1 && s.peek_sub == "It is 21:40 in Tokyo."
+        s.ms += 20_000
+        event(mut s, "enter")
+        assert talking(s) && s.talk.to == CHAT
+        event(mut s, "lines:{\"id\":\"${CHAT}\",\"lines\":[{\"mine\":true,\"text\":\"How late\"},{\"text\":\"It is **21:40** in Tokyo.\"}],\"screen\":\"\"}")
+        assert plain(last_words(s)) == "It is 21:40 in Tokyo."
+        event(mut s, "leave")
+        assert flatlined(s) == 0
+    }
+}
+
+test "the settings decide what Hermes is told it may do" {
+    assert allowed(Settings {}).contains("say") && !allowed(Settings {}).contains("hold")
+    assert allowed(Settings { notes: false, hands: false }).is_empty()
+    assert allowed(Settings { notes: false, hands: true }).len() == 4
+    assert link_text(Link { on: true, state: "ready" }) == "Connected"
+}
+
+test "the line grows with what is written, up to four rows" {
+    let s = State {}
+    let one = bar_h(s)
+    s.talk.draft = "a\nb"
+    assert bar_h(s) == one + 17.0
+    s.talk.draft = "a\nb\nc\nd\ne\nf"
+    assert bar_h(s) == one + 51.0
+}
+
+/// Draws a scene a few times, as a window would.
+priv fn draws(name: str) -> bool {
+    let s = scene(name)
+    let size = stage_size(s.geo)
+    let w = ui.Scene.open<Msg>(4096u64, size.w, size.h)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    for _ in 0..3u64 { let _ = w.step_with(s, mut sh, text, { s, mut v => draw(s, mut v) }) }
+    true
+}
+
+test "every scene can be drawn" {
+    for n in scenes() { assert draws(n) }
+}

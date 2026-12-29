@@ -1,0 +1,619 @@
+/// Talking to agents from the notch: what they say, what they ask, and what they are given to do.
+/// Hermes can use the notch by itself as well, as far as the settings allow it.
+namespace bloodynotch
+
+/// A machine Hermes runs on, and how the connection to it is doing.
+@derive(std.Json)
+pub struct Link {
+    pub name: str = ""
+    pub label: str = ""
+    pub far: bool = false
+    pub on: bool = false
+    /// "ready", "connecting", "waiting" to try again, "absent" or "off", and why.
+    pub state: str = ""
+    pub why: str = ""
+    /// Hermes has the plugin that lets it use the notch.
+    pub plugin: bool = false
+}
+
+@derive(std.Json)
+pub struct Line { pub mine: bool = false, pub text: str = "" }
+
+/// What the bridge has read of a conversation: its last lines, or the screen when it has none.
+@derive(std.Json)
+pub struct Told { pub id: str = "", pub lines: Vec<Line> = [], pub screen: str = "" }
+
+@derive(std.Json)
+pub struct Sent { pub id: str = "", pub wid: u64 = 0 }
+
+pub struct Draft { pub to: str = "", pub text: str = "" }
+
+/// What the bridge has to know about Hermes: whether to listen, to which machines besides this one, and
+/// what Hermes may do here.
+@derive(std.Json)
+pub struct Listening { pub on: bool = false, pub far: Vec<str> = [], pub allow: Vec<str> = [] }
+
+/// Something an agent, or the gateway it lives in, is to do.
+@derive(std.Json)
+pub struct Order {
+    /// "read", "write", "answer", "stop", "open" or "done".
+    pub act: str = ""
+    pub to: str = ""
+    /// The machine, for a conversation that has yet to begin or a call that came from there.
+    pub link: str = ""
+    pub text: str = ""
+    pub files: Vec<str> = []
+    /// The window whose picture goes along.
+    pub wid: u64 = 0
+    /// The question that is answered, and the answers by number; or the key and the words on a screen.
+    pub ask: str = ""
+    pub picks: Vec<u64> = []
+    pub key: str = ""
+    pub label: str = ""
+    /// The call that is answered.
+    pub call: str = ""
+    pub ok: bool = false
+    pub result: str = ""
+}
+
+/// What Hermes wants of the notch, through its tool.
+@derive(std.Json)
+pub struct Call {
+    pub call: str = ""
+    /// "say", "ask", "hold", "release", "focus", "state", or "cancel" when it no longer waits.
+    pub action: str = ""
+    pub text: str = ""
+    pub choices: Vec<str> = []
+    pub app: str = ""
+    pub minutes: i64 = 0
+    pub session_id: str = ""
+    pub expires_in: i64 = 0
+    pub link: str = ""
+    /// When it stops waiting, in Unix milliseconds.
+    pub until: i64 = 0
+}
+
+/// A line Hermes left for you.
+pub struct Note { pub text: str = "", pub at: i64 = 0, pub to: str = "", pub seen: bool = false }
+
+@derive(Copy, Eq, std.Show)
+pub enum Ear { Off, Waking, On }
+
+/// The conversation the notch shows, and what is being written in it.
+pub struct Talk {
+    /// Id of the agent, "new:" and a machine for one that has yet to begin, "call:" and a call.
+    pub to: str = ""
+    pub lines: Vec<Line> = []
+    pub screen: str = ""
+    pub draft: str = ""
+    /// What stood there before the words that are being spoken.
+    pub before: str = ""
+    /// The line has the keyboard.
+    pub writing: bool = false
+    /// It was opened with the key: digits answer, and the pointer may be anywhere.
+    pub keys: bool = false
+    /// The window in the notch and the files that go along.
+    pub wid: u64 = 0
+    pub files: Vec<str> = []
+    /// A window is falling in for this message.
+    pub taking: bool = false
+    /// Return was pressed while somebody was still speaking.
+    pub hasty: bool = false
+    /// The words on their way, until they have arrived, and why they did not.
+    pub sent: str = ""
+    pub failed: str = ""
+    /// Answers ticked so far, where several may be right.
+    pub picks: Vec<u64> = []
+    /// When its last words were copied, in Unix milliseconds.
+    pub copied: i64 = 0
+    /// What the bridge was last told about the line and the digits.
+    pub frame: str = ""
+    pub digits: bool = false
+}
+
+/// The notch keeps this many notes.
+const NOTES: u64 = 5
+/// Adds the plugin to Hermes that lets it use the notch.
+const PLUGIN_LINE: str = "hermes plugins install kpostaagasi/bloodynotch#hermes-plugin --enable"
+
+// ---------------------------------------------------------------- who is on the page
+
+pub fn talking(s: State) -> bool { s.phase is .Open && s.page is .Talk }
+pub fn composing(s: State) -> bool { s.talk.to.starts_with("new:") }
+pub fn partner(s: State) -> Option<u64> { life_of(s, s.talk.to) }
+
+/// Whether an agent with this id can be spoken to from here.
+pub fn speaks(id: str) -> bool { id.starts_with("hm:") || id.starts_with("hc:") }
+
+/// Whether the agent on the page is at work, so that something moves there.
+pub fn at_work(s: State) -> bool { if partner(s) is .Some(i) { s.lives[i].working && !s.lives[i].ask.open() } else { false } }
+
+pub fn Call.ask(c: Call) -> Ask { Ask { id: c.call.clone(), kind: "notch", text: c.text.clone(), choices: c.choices.clone(), until: c.until, left: 1 } }
+
+/// The question on the page.
+pub fn asked(s: State) -> Ask {
+    if s.talk.to.starts_with("call:") {
+        for c in s.calls { if s.talk.to == "call:${c.call}" { return c.ask() } }
+        return Ask {}
+    }
+    if partner(s) is .Some(i) { s.lives[i].ask.clone() } else { Ask {} }
+}
+
+/// The question behind an id that `first_question` gave.
+pub fn question_of(s: State, id: str) -> Ask {
+    for c in s.calls { if id == "call:${c.call}" { return c.ask() } }
+    if life_of(s, id) is .Some(i) { s.lives[i].ask.clone() } else { Ask {} }
+}
+
+/// Whether whoever is on the page takes words now.
+pub fn listens(s: State) -> bool {
+    let q = asked(s)
+    if q.open() { q.free() } else { speaks(s.talk.to) || (composing(s) && !homes(s).is_empty()) }
+}
+
+/// The machines a new conversation can begin on, by their place in `links`.
+pub fn homes(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.links.len() { if s.links[i].on && s.links[i].state != "absent" { out.push(i) } }
+    out
+}
+
+/// Somebody with a question you are not looking at already: first the agents, then Hermes's tool.
+pub fn first_question(s: State) -> Option<str> {
+    for l in s.lives { if l.agent && l.ask.open() && !watched(s, l) { return .Some(l.id.clone()) } }
+    for c in s.calls { if c.action == "ask" { return .Some("call:${c.call}") } }
+    .None
+}
+
+/// Whether the window of this agent is in front of you.
+priv fn watched(s: State, l: Life) -> bool { l.pid != 0 && l.pid == s.front && l.here }
+
+pub fn unread(s: State) -> u64 {
+    let n: u64 = 0
+    for x in s.notes { if !x.seen { n += 1 } }
+    n
+}
+
+priv fn order(o: Order) needs { Mac } { let _ = Mac.send("agent", std.json.encode(o)) }
+
+/// Brings the conversation `to` onto the page. Words left unsent stay with the one they were meant for.
+priv fn turn_to(mut s: State, to: str) needs { Mac } {
+    if s.talk.to != to {
+        // New conversations share theirs, whatever machine they begin on.
+        let old = if composing(s) { "new:" } else { s.talk.to.clone() }
+        let new = if to.starts_with("new:") { "new:" } else { to.clone() }
+        if old != new {
+            s.drafts.retain { d => d.to != old }
+            if !s.talk.draft.is_empty() { s.drafts.push(Draft { to: old, text: s.talk.draft.clone() }) }
+            let next = Talk { to: to.clone(), frame: s.talk.frame.clone(), digits: s.talk.digits }
+            for d in s.drafts { if d.to == new { next.draft = d.text.clone() } }
+            s.talk = next
+            let _ = Mac.send("draft", s.talk.draft)
+        } else {
+            s.talk.to = to.clone()
+        }
+    }
+    s.page = .Talk
+    if speaks(to) { order(Order { act: "read", to: to.clone() }) }
+}
+
+/// A new conversation, on the machine that was written to last if it is there.
+priv fn compose(mut s: State) needs { Mac } {
+    let all = homes(s)
+    let at = if all.is_empty() { "" } else { s.links[all[0]].name.clone() }
+    for i in all { if s.links[i].name == s.settings.home { at = s.links[i].name.clone() } }
+    if !(composing(s) && s.talk.to != "new:") { turn_to(mut s, "new:${at}") }
+    s.page = .Talk
+    s.talk.writing = !all.is_empty()
+}
+
+/// The key for talking went down: to whoever has a question, otherwise to a new agent.
+priv fn call_up(mut s: State) needs { Mac, std.sys.Fs } {
+    if s.phase is .Picking { hand_over(mut s); return }
+    if !(s.phase is .Idle | .Open | .Settings | .Notice) || (talking(s) && s.talk.writing) { return }
+    if talking(s) && listens(s) { s.talk.writing = true }
+    else if first_question(s) is .Some(id) {
+        if talking(s) && s.talk.to == id { compose(mut s) }
+        else { turn_to(mut s, id); s.talk.writing = asked(s).free() }
+    } else { compose(mut s) }
+    s.talk.keys = true
+    s.closes = s.now.secs + 120
+    if !(s.phase is .Open) { drop_returned(mut s); enter(mut s, .Open) }
+}
+
+/// Next machine or agent to write to.
+priv fn readdress(mut s: State) needs { Mac } {
+    if !composing(s) { return }
+    let all = homes(s)
+    for k in 0..all.len() { if s.talk.to == "new:${s.links[all[k]].name}" { address(mut s, all[(k + 1) % all.len()]); return } }
+}
+
+priv fn address(mut s: State, n: u64) needs { Mac } { if n < s.links.len() { turn_to(mut s, "new:${s.links[n].name}") } }
+
+/// Takes in what the bridge says about conversations. Returns whether it was about that.
+priv fn talk_event(mut s: State, e: str) -> bool needs { Mac, std.sys.Fs } {
+    if e == "talk" { call_up(mut s) }
+    else if e == "talk:hold" { hark(mut s, true) }
+    else if e == "talk:up" { hark(mut s, false) }
+    else if e.starts_with("draft:") {
+        // Whoever types has stopped speaking.
+        hark(mut s, false)
+        let d = e[6..].clone()
+        let q = asked(s)
+        let n = if d.len() == 1 && s.talk.draft.is_empty() { std.num.parse_u64(d) ?? 0 } else { 0 }
+        // The number of an answer, typed into the empty line, is that answer.
+        if n > 0 && n <= q.choices.len() && !q.many { choose(mut s, n - 1); return true }
+        s.talk.draft = d
+        s.talk.failed = ""
+    }
+    else if e == "say" { send_off(mut s) }
+    else if e == "tab" { readdress(mut s) }
+    else if e == "hush" {
+        if !(s.ear is .Off) { hark(mut s, false); return true }
+        // Esc gives a window straight back, here as everywhere.
+        let wid = s.talk.wid
+        s.talk.wid = 0
+        if wid != 0 { wants_back(mut s, wid); next_return(mut s) } else { enter(mut s, .Idle) }
+    }
+    else if e == "unfield" {
+        s.talk.writing = false
+        if talking(s) && !s.inside { enter(mut s, .Idle) }
+    }
+    else if e == "outside" { if talking(s) && s.talk.keys && !s.talk.writing { enter(mut s, .Idle) } }
+    else if e == "ear:on" { s.ear = .On }
+    else if e == "ear:off" || e == "ear:no" {
+        s.ear = .Off
+        let hasty = s.talk.hasty
+        s.talk.hasty = false
+        if e == "ear:no" { s.talk.failed = "macOS does not let BloodyNotch listen yet. Allow Microphone and Speech Recognition in System Settings." }
+        else if hasty { send_off(mut s) }
+    }
+    else if e.starts_with("heard:") { if !(s.ear is .Off) { heard(mut s, e[6..].clone()) } }
+    else if e.starts_with("tongues:") { s.tongues = std.json.decode(e[8..]) ?? [] }
+    else if e.starts_with("links:") {
+        s.links = std.json.decode(e[6..]) ?? []
+        // Whoever was waiting for Hermes to appear can write now.
+        if s.talk.to == "new:" && !homes(s).is_empty() { let n = homes(s)[0]; address(mut s, n) }
+    }
+    else if e.starts_with("lines:") {
+        let d: Told = std.json.decode(e[6..]) ?? Told {}
+        if d.id == s.talk.to { s.talk.lines = d.lines.clone(); s.talk.screen = d.screen.clone() }
+    }
+    else if e.starts_with("sent:") { arrived(mut s, std.json.decode(e[5..]) ?? Sent {}) }
+    else if e.starts_with("unsent:") { failed(mut s, e[7..].clone()) }
+    else if e.starts_with("hermes:") {
+        let c: Call = std.json.decode(e[7..]) ?? Call {}
+        if !c.call.is_empty() { serve(mut s, c) }
+    }
+    else if e.starts_with("gift:") {
+        s.dragging = false
+        s.gift = false
+        let paths: Vec<str> = std.json.decode(e[5..]) ?? []
+        if homes(s).is_empty() { add_files(mut s, paths) } else { give(mut s, paths) }
+    }
+    else { return false }
+    true
+}
+
+// ---------------------------------------------------------------- speaking
+
+priv fn tongue(s: State) -> str {
+    if s.tongues.contains(s.settings.tongue) { s.settings.tongue.clone() } else if s.tongues.is_empty() { "?" } else { s.tongues[0].clone() }
+}
+
+/// Listens to the user, or stops.
+priv fn hark(mut s: State, on: bool) needs { Mac } {
+    if !on { if !(s.ear is .Off) { let _ = Mac.send("ear", "") }; return }
+    if !(s.ear is .Off) || !talking(s) || !listens(s) { return }
+    s.talk.before = s.talk.draft.clone()
+    s.talk.failed = ""
+    s.talk.writing = true
+    s.ear = .Waking
+    let _ = Mac.send("ear", tongue(s))
+}
+
+/// Everything that was said since it began to listen.
+priv fn heard(mut s: State, words: str) needs { Mac } {
+    let b = s.talk.before.clone()
+    s.talk.draft = if b.is_empty() || b.ends_with(" ") || b.ends_with("\n") { "${b}${words}" } else { "${b} ${words}" }
+    let _ = Mac.send("draft", s.talk.draft)
+}
+
+// ---------------------------------------------------------------- answers and messages
+
+/// Picks answer `n` of the question on the page.
+priv fn choose(mut s: State, n: u64) needs { Mac } {
+    let q = asked(s)
+    if !q.here() || n >= q.choices.len() { return }
+    if !q.many { reply(mut s, q, [n], ""); return }
+    if s.talk.picks.contains(n) { s.talk.picks.retain { p => p != n } } else { s.talk.picks.push(n) }
+}
+
+priv fn reply(mut s: State, q: Ask, picks: Vec<u64>, text: str) needs { Mac } {
+    let to = s.talk.to.clone()
+    if q.kind == "notch" {
+        for c in s.calls.clone() { if c.call == q.id { done(c, true, if text.is_empty() { q.choices[picks[0]].clone() } else { text.clone() }) } }
+        s.calls.retain { c => c.call != q.id }
+    } else if q.kind == "keys" {
+        order(Order { act: "answer", to: to.clone(), key: "${picks[0] + 1}", label: q.choices[picks[0]].clone() })
+    } else {
+        order(Order { act: "answer", to: to.clone(), ask: q.id.clone(), picks: picks.clone(), text: text.clone() })
+    }
+    // It counts as answered at once; the agent's own report follows.
+    if life_of(s, to) is .Some(i) {
+        s.lives[i].answered = q.id.clone()
+        s.lives[i].answered_at = s.ms
+        s.lives[i].ask = Ask {}
+    }
+    s.talk.picks = []
+    s.talk.draft = ""
+    s.talk.failed = ""
+    let _ = Mac.send("draft", "")
+    if q.left > 1 { return }
+    s.talk.writing = false
+    if !s.inside { enter(mut s, .Idle) }
+    else if q.kind == "notch" { s.page = .Pulse }
+}
+
+/// Return: the answer to the question on the page, or a message.
+priv fn send_off(mut s: State) needs { Mac, std.sys.Fs } {
+    if !talking(s) { return }
+    if !(s.ear is .Off) {
+        // The last words are still being understood.
+        s.talk.hasty = true
+        hark(mut s, false)
+        return
+    }
+    let text = s.talk.draft.trim()
+    let q = asked(s)
+    if q.open() {
+        if q.many && !s.talk.picks.is_empty() && text.is_empty() { let p = s.talk.picks.clone(); reply(mut s, q, p, "") }
+        else if q.free() && !text.is_empty() { reply(mut s, q, [], text) }
+        return
+    }
+    if text.is_empty() || !listens(s) { return }
+    let new = composing(s)
+    let at = if new { s.talk.to[4..].clone() } else { "" }
+    order(Order { act: "write", to: if new { "" } else { s.talk.to.clone() }, link: at.clone(), text: with_window(s, text), files: s.talk.files.clone(), wid: s.talk.wid })
+    if new && s.settings.home != at { s.settings.home = at; save_settings(s) }
+    s.talk.sent = text.clone()
+    s.talk.failed = ""
+    s.talk.lines.push(Line { mine: true, text })
+    s.talk.draft = ""
+    s.talk.files = []
+    s.talk.writing = false
+    let _ = Mac.send("draft", "")
+    if !s.inside { enter(mut s, .Idle) }
+}
+
+/// The message, and what can be said about the windows that go along.
+priv fn with_window(s: State, text: str) -> str {
+    let .Some(i) = index_of(s.items, s.talk.wid) else { return text.clone() }
+    let batch = s.items[i].batch
+    let out = "${text}\n"
+    for it in s.items {
+        if it.win.wid != s.talk.wid && (batch == 0 || it.batch != batch) { continue }
+        out.push("\n[Window of ${it.win.app}")
+        if !it.win.title.is_empty() { out.push(": ${it.win.title}") }
+        if !it.win.link.is_empty() { out.push(" (${it.win.link})") }
+        out.push("]")
+    }
+    out
+}
+
+/// The words have arrived in conversation `d.id`. A window that went along comes back when it is done.
+priv fn arrived(mut s: State, d: Sent) needs { Mac, std.sys.Fs } {
+    if !s.mine.contains(d.id) { s.mine.push(d.id.clone()) }
+    if d.wid != 0 { bind(mut s, d.wid, d.id) }
+    if s.talk.wid == d.wid { s.talk.wid = 0 }
+    s.talk.sent = ""
+    if composing(s) && s.talk.draft.is_empty() { s.talk.to = d.id.clone() }
+}
+
+priv fn bind(mut s: State, wid: u64, id: str) needs { Mac, std.sys.Fs } {
+    let .Some(i) = index_of(s.items, wid) else { return }
+    let batch = s.items[i].batch
+    set_return(mut s, wid, batch, Item { win: Win {}, wait_life: id.clone(), wait_app: "Hermes", asked: s.ms })
+    save(s)
+    watch(s)
+}
+
+/// They have not. They stand in the line again, to be sent once more.
+priv fn failed(mut s: State, why: str) needs { Mac } {
+    if s.talk.draft.is_empty() && !s.talk.sent.is_empty() {
+        s.talk.draft = s.talk.sent.clone()
+        let _ = Mac.send("draft", s.talk.draft)
+        let _ = s.talk.lines.pop() ?? Line {}
+    }
+    s.talk.sent = ""
+    s.talk.failed = why.clone()
+    if s.phase is .Idle { peek_for(mut s, hermes_path(s), "That did not arrive", why) }
+}
+
+// ---------------------------------------------------------------- windows and files that go along
+
+/// The window the picker asks about goes to an agent instead.
+priv fn hand_over(mut s: State) needs { Mac, std.sys.Fs } {
+    if homes(s).is_empty() { return }
+    let wid = s.cur.win.wid
+    compose(mut s)
+    s.talk.wid = wid
+    s.talk.keys = true
+    enter(mut s, .Open)
+}
+
+/// Swallows the front window for the message being written.
+priv fn take_window(mut s: State) needs { Mac, std.sys.Fs } {
+    if !composing(s) || s.talk.wid != 0 { return }
+    s.talk.taking = true
+    begin(mut s, false, 0, false)
+    if !(s.phase is .Shooting | .Swallowing) { s.talk.taking = false }
+}
+
+/// Files for an agent, dropped on the notch or taken off the shelf.
+priv fn give(mut s: State, paths: Vec<str>) needs { Mac } {
+    if homes(s).is_empty() || paths.is_empty() { return }
+    compose(mut s)
+    for i in 0..paths.len() { if !s.talk.files.contains(paths[i]) && s.talk.files.len() < 8 { s.talk.files.push(paths[i].clone()) } }
+    s.talk.keys = true
+    if !(s.phase is .Open) { enter(mut s, .Open) }
+}
+
+// ---------------------------------------------------------------- what Hermes does with the notch
+
+/// What the settings let it do.
+pub fn allowed(p: Settings) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.notes { out.push("say"); out.push("ask") }
+    if p.hands { out.push("hold"); out.push("release"); out.push("focus") }
+    if p.notes || p.hands { out.push("state") }
+    out
+}
+
+/// Tells Hermes how a call went.
+priv fn done(c: Call, ok: bool, result: str) needs { Mac } { order(Order { act: "done", link: c.link.clone(), call: c.call.clone(), ok, result: result.clone() }) }
+
+/// Answers the call whose windows were on their way in.
+priv fn served(mut s: State, ok: bool, result: str) needs { Mac } {
+    for c in s.calls.clone() { if c.call == s.serving { done(c, ok, result) } }
+    s.calls.retain { c => c.call != s.serving }
+    s.serving = ""
+}
+
+priv fn is_app(w: Win, name: str) -> bool {
+    let n = name.lower()
+    w.app.lower() == n || w.bundle.lower() == n || (n.len() > 2 && w.app.lower().contains(n))
+}
+
+/// Does what a call asks for, and answers it as soon as that is certain.
+priv fn serve(mut s: State, c: Call) needs { Mac, std.sys.Fs } {
+    if c.action == "cancel" {
+        let was = "call:${c.call}"
+        s.calls.retain { x => x.call != c.call }
+        if talking(s) && s.talk.to == was { s.page = .Pulse; if !s.inside { enter(mut s, .Idle) } }
+        return
+    }
+    if !allowed(s.settings).contains(c.action) { done(c, false, "The user does not allow this in BloodyNotch."); return }
+    if c.action == "say" {
+        // The chat it came from, when it has one.
+        s.notes.push(Note { text: c.text.clone(), at: s.now.secs, to: if c.session_id.is_empty() { "" } else { "hm:${c.link}/${c.session_id}" }, seen: false })
+        while s.notes.len() > NOTES { let _ = s.notes.remove(0) ?? Note {} }
+        if s.phase is .Idle { peek_for(mut s, hermes_path(s), "Hermes", c.text) }
+        done(c, true, "The user sees it now and finds it in the notch later.")
+    } else if c.action == "ask" {
+        let q = c.clone()
+        q.until = s.ms + c.expires_in * 1_000
+        s.calls.push(q)
+        announce(mut s, "Hermes asks", hermes_path(s), c.text)
+    } else if c.action == "state" {
+        done(c, true, held_text(s))
+    } else if c.action == "release" {
+        let n: u64 = 0
+        for it in s.items.clone() {
+            // What waits for a reminder stays: that was a deal with the user.
+            if !it.wait_task.is_empty() || !(c.app.is_empty() || is_app(it.win, c.app)) { continue }
+            wants_back(mut s, it.win.wid)
+            n += 1
+        }
+        done(c, n > 0, if n > 0 { "${n} on the way back, at the next pause in typing." } else { "Nothing of that is in the notch." })
+    } else {
+        // The windows are still falling when this returns.
+        if !(s.phase is .Idle | .Open | .Notice) || !s.serving.is_empty() { done(c, false, "The notch is busy. Try again in a moment."); return }
+        s.calls.push(c.clone())
+        s.serving = c.call.clone()
+        if c.action == "focus" { begin_all(mut s, if c.minutes > 0 { c.minutes } else { 25 }) }
+        else {
+            let wins: Vec<Win> = std.json.decode(all_windows()) ?? []
+            wins.retain { w => is_app(w, c.app) }
+            if wins.is_empty() { served(mut s, false, "No window of ${c.app} is open."); return }
+            take_in(mut s, wins, c.minutes, false, false)
+        }
+    }
+}
+
+/// What the notch holds, for Hermes.
+priv fn held_text(s: State) -> str {
+    let left = focus_left(s)
+    let out = if left > 0 { "A focus session runs for ${span(left)} more. " } else { "" }
+    if s.items.is_empty() { out.push("The notch holds no windows."); return out }
+    out.push("Held: ")
+    for i in 0..s.items.len() {
+        let it = s.items[i]
+        if i > 0 { out.push("; ") }
+        out.push(it.win.app)
+        if !it.win.title.is_empty() { out.push(" “${short(it.win.title, 60)}”") }
+        out.push(", back ${it.when(s.now)}")
+    }
+    out
+}
+
+/// The last thing the agent on the page said.
+pub fn last_words(s: State) -> str {
+    let at = if partner(s) is .Some(i) { s.lives[i].said.clone() } else { "" }
+    let out = ""
+    for l in s.talk.lines { if l.mine { out = "" } else { if !out.is_empty() { out.push("\n\n") }; out.push(l.text) } }
+    if out.is_empty() { at } else { out }
+}
+
+/// The icon of Hermes, as one of its chats reported it.
+pub fn hermes_path(s: State) -> str {
+    for l in s.lives { if l.id.starts_with("hm:") && !l.path.is_empty() { return l.path.clone() } }
+    "/Applications/Hermes Agent.app"
+}
+
+/// Somebody has a question. One line says so; it waits beside the notch until you go there.
+priv fn announce(mut s: State, who: str, path: str, text: str) needs { Mac } {
+    if s.phase is .Idle { peek_for(mut s, path, who, plain(text)) }
+    if s.settings.flat_sound { let _ = Mac.send("tone", "") }
+}
+
+/// A line that needs more room and more time than others, with the app it comes from in front.
+priv fn peek_for(mut s: State, path: str, who: str, text: str) {
+    peek(mut s, if path.is_empty() { "terminal" } else { "" }, who, one_line(text))
+    s.peek_path = path.clone()
+    s.peek_wide = true
+    s.peek_until = s.ms + 7_000
+}
+
+/// Drops questions nobody waits for any more.
+priv fn forget_calls(mut s: State) {
+    let ms = s.ms
+    s.calls.retain { c => c.action != "ask" || c.until > ms }
+    if talking(s) && s.talk.to.starts_with("call:") && !asked(s).open() { s.page = .Pulse }
+}
+
+// ---------------------------------------------------------------- the line and the digits
+
+/// Where the line stands: x from the middle of the screen, y from its top, and its size. Nothing when
+/// nobody writes.
+pub fn line_box(s: State) -> str {
+    if !talking(s) || !s.talk.writing { return "" }
+    let w = PANEL_W - 40.0 - 28.0
+    let x = 14.0 + 20.0 - PANEL_W / 2.0
+    if composing(s) && !asked(s).open() { return "${x.to_i64()},${(s.geo.notch_h + COMPOSE_Y + 9.0).to_i64()},${w.to_i64()},${(COMPOSE_H - 18.0).to_i64()}" }
+    let h = bar_h(s)
+    "${x.to_i64()},${(s.geo.notch_h + TALK_H - 12.0 - h + 7.0).to_i64()},${(w - BAR_KEYS).to_i64()},${(h - 14.0).to_i64()}"
+}
+
+priv fn hint(s: State) -> str {
+    if s.ear is .On { return "Listening" }
+    if asked(s).open() { return "Or answer in your own words" }
+    if !composing(s) { return if at_work(s) { "Say something to it while it works" } else { "Write back" } }
+    if s.talk.wid != 0 { "What should Hermes do with this window?" } else if !s.talk.files.is_empty() { "What should Hermes do with this?" } else { "What should Hermes do?" }
+}
+
+/// Tells the bridge where to write and whether digits answer, when that has changed.
+priv fn sync_talk(mut s: State) needs { Mac } {
+    let where_ = line_box(s)
+    let frame = if where_.is_empty() { "" } else { "${where_}|${hint(s)}" }
+    if frame != s.talk.frame {
+        s.talk.frame = frame.clone()
+        let _ = Mac.send("field", frame)
+    }
+    if !(s.phase is .Open) { return }
+    let digits = s.page is .Talk && s.talk.keys && !s.talk.writing
+    if digits != s.talk.digits {
+        s.talk.digits = digits
+        Mac.picker_keys(if digits { 1 } else { 0 })
+    }
+}

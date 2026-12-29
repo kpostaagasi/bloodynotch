@@ -1,7 +1,8 @@
 // macOS bridge for BloodyNotch: everything Blood cannot reach by itself.
 // This file holds other apps' windows (Accessibility), window snapshots (ScreenCaptureKit), global
 // keys, the pointer over the notch, and the full-screen overlay that plays the mesh animation Blood
-// computes. Its neighbours: media.m, sound.m, day.m, shelf.m, mirror.m, pulse.m, lid.m and drain.m.
+// computes. Its neighbours: media.m, sound.m, day.m, shelf.m, mirror.m, lid.m, drain.m, vital.m and
+// hand.m; pulse.m, steps.m, herdr.m, hermes.m and field.m are about agents.
 //
 // Threading: every exported function runs on the main thread, which is also Blood's UI thread.
 // Events travel to Blood through a queue plus one byte on a pipe that Blood's runner watches.
@@ -101,16 +102,50 @@ void nt_geometry(float *out, size_t cap) {
 
 // ---------------------------------------------------------------- keys
 
-enum { KEY_SWALLOW = 100, KEY_ESC = 101, KEY_ALL = 103 };
+enum { KEY_SWALLOW = 100, KEY_ESC = 101, KEY_ALL = 103, KEY_TALK = 104 };
+/// Held longer than this, the key for talking means speaking instead of writing.
+static const int64_t HOLD_MS = 350;
+static EventHotKeyRef g_talk_key;
+static unsigned g_press;       // counts presses, 0 while it is up
 static EventHotKeyRef g_swallow_key;
 static EventHotKeyRef g_crunch_key;
 static EventHotKeyRef g_picker_keys[10];
+
+/// `talk` when the key goes down, `talk:hold` when it stays there and `talk:up` once it is let go after that.
+static void talk_pressed(BOOL down) {
+    static unsigned count;
+    static BOOL held;
+    if (!down) {
+        g_press = 0;
+        if (held) push_event(@"talk:up");
+        held = NO;
+        return;
+    }
+    if (g_press) return;       // the key repeats
+    unsigned mine = g_press = ++count;
+    push_event(@"talk");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, HOLD_MS * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (g_press != mine) return;
+        held = YES;
+        push_event(@"talk:hold");
+    });
+}
+
+/// Control-option J, next to the K that swallows. Sends `notalk` when another app has it.
+static void talk_key(BOOL on) {
+    if (on == (g_talk_key != NULL)) return;
+    if (!on) { UnregisterEventHotKey(g_talk_key); g_talk_key = NULL; return; }
+    EventHotKeyID hk = { 'BLDN', KEY_TALK };
+    if (RegisterEventHotKey(kVK_ANSI_J, controlKey | optionKey, hk, GetApplicationEventTarget(), 0, &g_talk_key) != noErr) { g_talk_key = NULL; push_event(@"notalk"); }
+}
 
 static OSStatus on_key(EventHandlerCallRef next, EventRef event, void *ctx) {
     (void)next; (void)ctx;
     EventHotKeyID hk;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof hk, NULL, &hk) != noErr) return eventNotHandledErr;
     if (hk.signature != 'BLDN') return eventNotHandledErr;
+    if (hk.id == KEY_TALK) { talk_pressed(GetEventKind(event) == kEventHotKeyPressed); return noErr; }
+    if (GetEventKind(event) != kEventHotKeyPressed) return noErr;
     if (hk.id == KEY_SWALLOW) push_event(@"key");
     else if (hk.id == KEY_ALL) push_event(@"all");
     else if (hk.id == KEY_ESC) push_event(@"esc");
@@ -196,6 +231,7 @@ static void look_again(void) {
 
 /// With hovering off, a click on the notch opens it.
 static void check_click(void) {
+    if (g_open && !pointer_in()) push_event(@"outside");
     if (g_hover || g_open || !pointer_in()) return;
     g_inside = YES;
     tap_back();
@@ -380,8 +416,8 @@ int32_t nt_start(void) {
     for (int i = 0; i < 2; i++) fcntl(g_pipe[i], F_SETFL, O_NONBLOCK);
     g_events = [NSMutableArray array];
 
-    EventTypeSpec spec = { kEventClassKeyboard, kEventHotKeyPressed };
-    InstallEventHandler(GetApplicationEventTarget(), on_key, 1, &spec, NULL, NULL);
+    static const EventTypeSpec spec[2] = { { kEventClassKeyboard, kEventHotKeyPressed }, { kEventClassKeyboard, kEventHotKeyReleased } };
+    InstallEventHandler(GetApplicationEventTarget(), on_key, 2, spec, NULL, NULL);
     // Hotkeys are registered by the app through nt_hotkeys once settings are known.
 
     // For scripts: USR1 is the shortcut, USR2 shows and hides the orbit, WINCH swallows all.
@@ -544,8 +580,9 @@ uint64_t nt_focused_window(uint8_t *out, size_t cap) {
         CGWindowID wid = 0;
         if (_AXUIElementGetWindow(w, &wid) != kAXErrorSuccess || wid == 0) return copy_out(@"{\"error\":\"none\"}", out, cap);
         g_windows[@(wid)] = win;
-        CGRect f = ax_frame(w);
+        CGRect f = ax_frame(w), home;
         NSString *title = ax_get(w, kAXTitleAttribute);
+        BOOL carried = hand_home(wid, &home);
         NSDictionary *info = @{
             @"error" : @"",
             @"wid" : @(wid),
@@ -557,6 +594,8 @@ uint64_t nt_focused_window(uint8_t *out, size_t cap) {
             @"link" : window_link(w),
             @"x" : @((int)f.origin.x), @"y" : @((int)f.origin.y),
             @"w" : @((int)f.size.width), @"h" : @((int)f.size.height),
+            // Fed by hand: it goes back to where it was picked up.
+            @"home" : carried ? @[ @((int)home.origin.x), @((int)home.origin.y), @((int)home.size.width), @((int)home.size.height) ] : @[],
         };
         return copy_out(json_text(info), out, cap);
     }
@@ -772,6 +811,22 @@ static void bring_forward(pid_t pid) {
     CFRelease(ax);
 }
 
+/// macOS lifts a window off the Dock while its app comes back. Whoever had it there wants it there, so
+/// this looks a few times and puts it down again.
+static void hold_place(id window, CGPoint p, int looks) {
+    if (!window || looks == 0) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        AXUIElementRef w = (__bridge AXUIElementRef)window;
+        CGRect at = ax_frame(w);
+        if (at.size.width > 0 && (fabs(at.origin.x - p.x) > 1 || fabs(at.origin.y - p.y) > 1)) {
+            AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &p);
+            AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
+            CFRelease(pv);
+        }
+        hold_place(window, p, looks - 1);
+    });
+}
+
 /// Brings the window back to its old place, in front. Returns 0 when it no longer exists.
 uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height) {
     dispatch_sync(lift_queue(), ^{});   // a lift still under way finishes first
@@ -798,6 +853,7 @@ uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height
     }
     AXUIElementPerformAction(w, kAXRaiseAction);
     bring_forward(pid);
+    hold_place(g_windows[@(wid)], p, 5);
     [g_app_hidden removeObject:@(wid)];
     [g_windows removeObjectForKey:@(wid)];
     return 1;
@@ -966,6 +1022,13 @@ void nt_snapshot(uint64_t wid, const uint8_t *path, size_t path_len, float w, fl
 }
 
 void nt_forget_snapshot(uint64_t wid) { [g_shots removeObjectForKey:@(wid)]; }
+
+NSData *window_picture(uint32_t wid) {
+    id img = g_shots[@(wid)];
+    if (!img) return nil;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:(__bridge CGImageRef)img];
+    return [rep representationUsingType:NSBitmapImageFileTypeJPEG properties:@{ NSImageCompressionFactor : @0.82 }];
+}
 
 // ---------------------------------------------------------------- mesh animation
 
@@ -1356,6 +1419,8 @@ static void run_parts(uint64_t bits) {
     if (staged()) return;
     pulse_run((bits & 256) != 0);
     lid_run((bits & 512) != 0);
+    vital_run((bits & 1024) != 0);
+    hand_run((bits & 2048) != 0);
 }
 
 /// "x,y,w,h" from the top centre of the screen, y down.
@@ -1371,6 +1436,11 @@ static NSRect box_from(NSString *text) {
 static NSArray *list_from(NSString *text) {
     id list = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     return [list isKindOfClass:NSArray.class] ? list : @[];
+}
+
+static NSDictionary *dict_from(NSString *text) {
+    id d = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    return [d isKindOfClass:NSDictionary.class] ? d : @{};
 }
 
 /// The terminal or app behind a window of `pid`, as JSON.
@@ -1406,7 +1476,15 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"back"]) back_together(list_from(a));
         else if ([c isEqual:@"front"]) bring_forward((pid_t)number);
         else if ([c isEqual:@"names"]) pulse_names(a);
-        else if ([c isEqual:@"attach"]) pulse_attach(a);
+        else if ([c isEqual:@"agent"]) { NSDictionary *m = dict_from(a); if ([[m[@"to"] description] hasPrefix:@"hc:"]) herdr_do(m); else hermes_do(m); }
+        else if ([c isEqual:@"hermes"]) { NSDictionary *m = dict_from(a); if (!staged()) hermes_run([m[@"on"] isEqual:@YES], m[@"far"], m[@"allow"]); }
+        else if ([c isEqual:@"field"]) { NSRange bar = [a rangeOfString:@"|"]; field_show(bar.location == NSNotFound ? NSZeroRect : box_from([a substringToIndex:bar.location]), bar.location == NSNotFound ? @"" : [a substringFromIndex:bar.location + 1]); }
+        else if ([c isEqual:@"draft"]) field_set(a);
+        else if ([c isEqual:@"talkkey"]) talk_key(number != 0);
+        else if ([c isEqual:@"copy"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:a forType:NSPasteboardTypeString]; }
+        else if ([c isEqual:@"ear"]) { if ([a isEqual:@"?"]) a = ear_languages().firstObject ?: @"en-US"; if (a.length) ear_open(a); else ear_close(); }
+        else if ([c isEqual:@"tongues"]) push_event([@"tongues:" stringByAppendingString:json_text(ear_languages())]);
+        else if ([c isEqual:@"shock"]) vital_shock((pid_t)number, path);
         else if ([c isEqual:@"watch"]) pulse_watch(list_from(a));
         else if ([c isEqual:@"drain"]) { if (!staged()) drain_run(number != 0); }
         else if ([c isEqual:@"quit"]) drain_stake((pid_t)number);

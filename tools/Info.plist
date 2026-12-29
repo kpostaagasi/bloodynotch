@@ -14,5 +14,8 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSCalendarsFullAccessUsageDescription</key><string>Your next events show in the notch. BloodyNotch only reads them.</string>
   <key>NSRemindersFullAccessUsageDescription</key><string>Reminders due today show in the notch, where you can tick them off. A window can also wait until one is done.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Say what an agent should do and your Mac turns it into text by itself.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>What you say to an agent is turned into text on this Mac and nowhere else.</string>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
   <key>NSCameraUsageDescription</key><string>The mirror shows you the camera picture. Nothing is recorded.</string>
 </dict></plist>

@@ -12,6 +12,7 @@ static NSInteger g_seen;       // the drag pasteboard as it was before this drag
 static BOOL g_files;           // the drag under way carries files
 static BOOL g_open_for_drop;
 static uint64_t g_carried;     // number of the file leaving the shelf, 0 for none
+static int g_side;             // what lies under the files: 0 nothing, 1 the shelf, 2 the agent
 
 static NSString *support_dir(NSString *name) {
     NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:[@"Library/Application Support/BloodyNotch" stringByAppendingPathComponent:name]];
@@ -36,21 +37,31 @@ static void close_catcher(void) {
 
 @implementation NTCatcher
 
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { (void)info; push_event(@"drag:over"); return NSDragOperationCopy; }
-- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { (void)info; return NSDragOperationCopy; }
-- (void)draggingExited:(id<NSDraggingInfo>)info { (void)info; push_event(@"drag:out"); }
+/// The left half is the shelf, the right half gives the files to an agent.
+- (void)say:(id<NSDraggingInfo>)info {
+    BOOL gift = info.draggingLocation.x > NSMidX(self.bounds);
+    if (g_side == (gift ? 2 : 1)) return;
+    g_side = gift ? 2 : 1;
+    push_event(gift ? @"drag:gift" : @"drag:over");
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { [self say:info]; return NSDragOperationCopy; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info { [self say:info]; return NSDragOperationCopy; }
+- (void)draggingExited:(id<NSDraggingInfo>)info { (void)info; g_side = 0; push_event(@"drag:out"); }
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    NSString *what = info.draggingLocation.x > NSMidX(self.bounds) ? @"gift:" : @"files:";
+    g_side = 0;
     NSArray<NSURL *> *urls = [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ] options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
     NSMutableArray *paths = [NSMutableArray array];
     for (NSURL *u in urls) [paths addObject:u.path];
-    if (paths.count) { push_event([@"files:" stringByAppendingString:json_text(paths)]); return YES; }
+    if (paths.count) { push_event([what stringByAppendingString:json_text(paths)]); return YES; }
     // Photos, Mail and browsers promise a file and write it once they know where it goes.
     NSArray *promises = [info.draggingPasteboard readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
     NSURL *dir = [NSURL fileURLWithPath:support_dir(@"Shelf")];
     for (NSFilePromiseReceiver *p in promises)
         [p receivePromisedFilesAtDestination:dir options:@{} operationQueue:NSOperationQueue.mainQueue
-                                      reader:^(NSURL *url, NSError *error) { if (!error) push_event([@"files:" stringByAppendingString:json_text(@[ url.path ])]); }];
+                                      reader:^(NSURL *url, NSError *error) { if (!error) push_event([what stringByAppendingString:json_text(@[ url.path ])]); }];
     return promises.count > 0;
 }
 

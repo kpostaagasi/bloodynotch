@@ -103,16 +103,31 @@ priv fn sync_page(mut s: State) needs { Mac } {
 priv fn enter(mut s: State, p: Phase) needs { Mac } {
     if p != s.phase { s.was = s.phase }
     // Whoever waited has been seen once their page closes.
-    if s.phase is .Open && !(p is .Open) && s.page is .Pulse { for i in 0..s.lives.len() { s.lives[i].unseen = false } }
+    if s.phase is .Open && !(p is .Open) {
+        if s.page is .Pulse {
+            for i in 0..s.lives.len() { s.lives[i].unseen = false }
+            for i in 0..s.notes.len() { s.notes[i].seen = true }
+        } else if s.page is .Talk { if partner(s) is .Some(i) { s.lives[i].unseen = false } }
+    }
     s.phase = p
     s.began = s.ms
+    if s.page is .Arrest && !arrested(s) { s.page = .Now }
     s.perms = Mac.permissions()
     Mac.panel_clicks(if p is .Idle { 0 } else { 1 })
     Mac.picker_keys(if p is .Picking | .PickingApp | .PickingTask { 1 } else if p is .Settings | .Onboarding | .Notice { 2 } else { 0 })
+    s.talk.digits = false
     if p is .Idle {
         s.dragging = false
         s.over = false
+        s.gift = false
+        hark(mut s, false)
+        s.talk.writing = false
+        s.talk.keys = false
+        // What was not sent stays on the page. Otherwise the next look finds the list.
+        if s.page is .Talk && s.talk.draft.is_empty() && s.talk.wid == 0 && s.talk.files.is_empty() { s.page = .Pulse }
         if s.side is .Mirror { s.side = .Agenda }
+        // The panel went away under the button.
+        hold(mut s, false)
         if s.t > 900.0 { s.t = 0.0 }
         // Nothing is found hanging in the air when a panel closes.
         s.bled_from = std.num.max(s.bled_from, s.ms + 500)
@@ -125,6 +140,14 @@ priv fn enter(mut s: State, p: Phase) needs { Mac } {
 
 priv fn tell(mut s: State, n: Notice) needs { Mac } {
     s.notice = n
+    s.talk.taking = false
+    if !s.serving.is_empty() {
+        // It was Hermes that wanted it, so Hermes hears why it did not work.
+        let (_, why, _, _) = notice_text(s)
+        served(mut s, false, why)
+        if !(s.phase is .Idle | .Open) { enter(mut s, .Idle) }
+        return
+    }
     s.closes = s.now.secs + 8
     enter(mut s, .Notice)
 }
@@ -153,15 +176,22 @@ priv fn peek(mut s: State, icon: str, text: str, sub: str) {
     s.peek_sub = sub.clone()
     s.peek_until = s.ms + PEEK_MS
     s.peek_news = false
+    s.peek_path = ""
+    s.peek_wide = false
 }
 
 /// Tells the bridge which of its parts to run, when that has changed.
 priv fn apply(mut s: State) needs { Mac } {
     let p = s.settings
-    let on: [bool; 10] = [p.music, p.levels, p.devices, p.calendar, p.reminders, p.shelf, p.swipes, p.hover, p.agents, wants_lid(s)]
+    let told = std.json.encode(Listening { on: p.agents, far: p.far.clone(), allow: allowed(p) })
+    if told != s.told {
+        s.told = told.clone()
+        let _ = Mac.send("hermes", told)
+    }
+    let on: [bool; 13] = [p.music, p.levels, p.devices, p.calendar, p.reminders, p.shelf, p.swipes, p.hover, p.agents, wants_lid(s), p.shock, p.feed, p.talk && p.agents]
     let bits: i64 = 0
     let bit: i64 = 1
-    for i in 0..10u64 {
+    for i in 0..13u64 {
         if on[i] { bits += bit }
         bit *= 2
     }
@@ -181,11 +211,19 @@ priv fn open(mut s: State) needs { Mac, std.sys.Fs } {
     match wing(s) {
         .Music | .Soon => s.page = .Now
         .Held | .Focus => s.page = .Pool
-        .Flat | .Pulse => s.page = .Pulse
+        .Ask => { if first_question(s) is .Some(id) { turn_to(mut s, id) } }
+        .Flat => {
+            // One answer is shown at once, several are a list.
+            let all = agents(s)
+            s.page = .Pulse
+            if flatlined(s) == 1 { for i in all { if s.lives[i].unseen && speaks(s.lives[i].id) { let id = s.lives[i].id.clone(); turn_to(mut s, id); break } } }
+        }
+        .Pulse | .Note => s.page = .Pulse
+        .Arrest => s.page = .Arrest
         .None => { if bleeding(s) && s.heat >= HOT { s.page = .Vampires } }
         _ => {}
     }
-    if !(s.page is .Vampires) && !pages(s).contains(s.page) { s.page = .Now }
+    if !(s.page is .Vampires | .Arrest | .Talk) && !pages(s).contains(s.page) { s.page = .Now }
     enter(mut s, .Open)
 }
 
@@ -215,11 +253,18 @@ priv fn begin(mut s: State, all: bool, focus_min: i64, tilt: bool) needs { Mac, 
         s.asks = 0
         s.pending = []
         s.acts = [win.clone()]
+        // Fed by hand, it falls from where it was let go and comes back to where it was picked up.
+        if win.home.len() == 4 { win.x = win.home[0]; win.y = win.home[1]; win.w = win.home[2]; win.h = win.home[3] }
         s.cur = Item { win: move win }
         photograph(mut s)
         return
     }
     let wins: Vec<Win> = std.json.decode(all_windows()) ?? []
+    take_in(mut s, wins, focus_min, focus_min > 0, tilt)
+}
+
+/// Swallows these windows together. They come back in `minutes`, or when somebody says so.
+priv fn take_in(mut s: State, wins: Vec<Win>, minutes: i64, focus: bool, tilt: bool) needs { Mac, std.sys.Fs } {
     // Windows from ignored apps are left where they are.
     let kept: Vec<Win> = []
     for i in 0..wins.len() {
@@ -234,9 +279,8 @@ priv fn begin(mut s: State, all: bool, focus_min: i64, tilt: bool) needs { Mac, 
     }
     let id = s.batch_seq
     s.batch_seq += 1
-    s.asks = focus_min
-    let focus = focus_min > 0
-    if focus { s.focus_min = focus_min }
+    s.asks = minutes
+    if focus { s.focus_min = minutes }
     s.cur = Item { win: kept[0].clone(), batch: id, focus, tilt }
     s.pending = []
     for i in 1..kept.len() { s.pending.push(Item { win: kept[i].clone(), batch: id, focus, tilt }) }
@@ -350,12 +394,28 @@ priv fn played(mut s: State) needs { Mac, std.sys.Fs } {
         }
         return
     }
+    if s.talk.taking {
+        // It goes along with the message being written.
+        s.talk.taking = false
+        s.talk.wid = wid_of(s.cur)
+        s.talk.writing = true
+        s.talk.keys = true
+        s.page = .Talk
+        enter(mut s, .Open)
+        return
+    }
     if batch != 0 && s.asks > 0 {
         // Focus: everything comes back when the time is up.
         let at = s.now.secs + s.asks * 60
         s.asks = 0
         set_return(mut s, wid_of(s.cur), batch, Item { win: Win {}, at })
         save(s)
+        if s.serving.is_empty() { enter(mut s, .Idle); return }
+    }
+    if !s.serving.is_empty() {
+        let n = batch_len(s)
+        let at = if index_of(s.items, wid_of(s.cur)) is .Some(i) { s.items[i].at } else { 0 }
+        served(mut s, true, "${n} in the notch, back ${if at > 0 { "at ${hm(at, s.now)}" } else { "when you release them or the user calls them" }}.")
         enter(mut s, .Idle)
         return
     }
@@ -387,6 +447,7 @@ const PICK_APP: u64 = 8
 const PICK_TASK: u64 = 9
 
 priv fn pick(mut s: State, n: u64) needs { Mac, std.sys.Fs } {
+    if talking(s) { if n > 0 { choose(mut s, n - 1) }; return }
     // Picking an app for the ignore list instead of for a return.
     if s.phase is .PickingApp && s.picking_ignore {
         if n < 1 || n > s.apps.len() { return }
@@ -501,6 +562,7 @@ priv fn lift(s: State) needs { Mac } {
 priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     let w = s.cur.win.clone()
     let batch = s.cur.batch
+    let life = s.cur.wait_life.clone()
     returning(s)
     // The rest of the batch goes back too, back to front, so the front one stays in front.
     if batch != 0 {
@@ -527,6 +589,15 @@ priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     save(s)
     settle_lid(mut s)
     next_return(mut s)
+    // It brings along what Hermes has to say about it.
+    if s.phase is .Idle && speaks(life) {
+        if life_of(s, life) is .Some(i) {
+            let words = gist(s.lives[i].said)
+            let path = s.lives[i].path.clone()
+            let name = s.lives[i].name.clone()
+            if !words.is_empty() { peek_for(mut s, path, name, words) }
+        }
+    }
 }
 
 /// Once the last window of the lid is out, the lid stands where it should.
@@ -593,8 +664,12 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e == "nokey" { tell(mut s, .KeyTaken) }
     else if e == "esc" { cancel(mut s) }
     else if e.starts_with("digit:") { pick(mut s, std.num.parse_u64(e[6..]) ?? 0) }
-    else if e == "enter" { if s.phase is .Idle { open(mut s) } }
-    else if e == "leave" { if s.phase is .Open | .Settings { enter(mut s, .Idle) } }
+    else if e == "enter" { s.inside = true; if s.phase is .Idle { open(mut s) } }
+    else if e == "leave" {
+        s.inside = false
+        // Whoever writes, or came with the key, does not need the pointer here.
+        if s.phase is .Open | .Settings && !(talking(s) && (s.talk.writing || s.talk.keys)) { enter(mut s, .Idle) }
+    }
     else if e.starts_with("shot:") { pictured(mut s, std.num.parse_u64(e[5..]) ?? 0) }
     else if e == "cover" {
         if s.phase is .Swallowing { put_away(mut s) }
@@ -630,7 +705,11 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
     else if e.starts_with("lidhere:") { s.lid.place(Reading.from(e[8..], s.ms).angle) }
     else if e.starts_with("lid:") { tilted(mut s, Reading.from(e[4..], s.ms), true) }
     else if e.starts_with("lidstill:") { tilted(mut s, Reading.from(e[9..], s.ms), false) }
-    else if e.starts_with("pulse:") { listen(mut s, std.json.decode(e[6..]) ?? []) }
+    else if e.starts_with("pulse:") { listen(mut s, std.json.decode(e[6..]) ?? [], false) }
+    else if e.starts_with("again:") { listen(mut s, std.json.decode(e[6..]) ?? [], true) }
+    else if e == "hand:near" { s.near = s.phase is .Idle }
+    else if e == "hand:far" { s.near = false }
+    else if e == "hand:drop" { s.near = false; begin(mut s, false, 0, false) }
     else if e.starts_with("front:") {
         s.front = std.num.parse_u64(e[6..]) ?? 0
         // Whoever waited there has your eyes now.
@@ -640,7 +719,7 @@ priv fn event(mut s: State, e: str) needs { Mac, std.sys.Fs } {
         let id = e[5..]
         for it in s.items.clone() { if it.wait_task == id { wants_back(mut s, it.win.wid) } }
     }
-    else { news(mut s, e) }
+    else if !talk_event(mut s, e) && !nurse(mut s, e) { news(mut s, e) }
 }
 
 /// The lid moved, or stopped.
@@ -667,20 +746,23 @@ priv fn tilted(mut s: State, r: Reading, moving: bool) needs { Mac, std.sys.Fs }
 }
 
 /// Takes in what the bridge sees in the terminals.
-priv fn listen(mut s: State, report: Vec<Vital>) needs { Mac } {
+priv fn listen(mut s: State, report: Vec<Vital>, again: bool) needs { Mac } {
     let ms = s.ms
     let stopped: Vec<str> = []
+    let asking: Vec<str> = []
     for i in 0..report.len() {
         let v = report[i]
         if life_of(s, v.id) is .Some(k) {
-            if s.lives[k].hear(v, ms) is .Stopped { stopped.push(v.id.clone()) }
+            let turn = s.lives[k].hear(v, ms, again)
+            if turn is .Stopped { stopped.push(v.id.clone()) } else if turn is .Asked { asking.push(v.id.clone()) }
         } else {
             let l = Life.meet(v)
-            let _ = l.hear(v, ms)
+            if l.hear(v, ms, again) is .Asked { asking.push(v.id.clone()) }
             s.lives.push(l)
         }
     }
     for id in stopped { flatline(mut s, id, true) }
+    for id in asking { wonder(mut s, id) }
     // What is no longer there has come to its end too.
     let gone: Vec<str> = []
     for i in 0..s.lives.len() {
@@ -690,7 +772,8 @@ priv fn listen(mut s: State, report: Vec<Vital>) needs { Mac } {
         if !here { gone.push(id) }
     }
     for id in gone {
-        let was = if life_of(s, id) is .Some(i) { s.lives[i].working } else { false }
+        // A chat that is gone may only be out of reach.
+        let was = if life_of(s, id) is .Some(i) { s.lives[i].working && !id.starts_with("hm:") } else { false }
         flatline(mut s, id, was)
     }
     s.lives.retain { l => !gone.contains(l.id) }
@@ -700,16 +783,33 @@ priv fn listen(mut s: State, report: Vec<Vital>) needs { Mac } {
 priv fn flatline(mut s: State, id: str, worked: bool) needs { Mac } {
     for it in s.items.clone() { if it.wait_life == id { wants_back(mut s, it.win.wid) } }
     let .Some(i) = life_of(s, id) else { return }
-    let l = s.lives[i]
-    let ran = l.last - l.since
-    if !worked || !l.agent || ran < WORTH_TELLING || (l.pid != 0 && l.pid == s.front && l.here) { return }
-    let name = l.name.clone()
-    let place = l.place.clone()
+    let l = s.lives[i].clone()
+    let own = s.mine.contains(id)
+    if talking(s) && s.talk.to == id { order(Order { act: "read", to: id.clone() }); return }
+    // Whoever was sent off from here reports back in any case.
+    if !worked || !l.agent || l.ask.open() || watched(s, l) || (!own && (l.quiet || l.last - l.since < WORTH_TELLING)) { return }
     // While the mark is there already, another agent only gets it a new check.
     s.done_from = if flatlined(s) > 0 { s.ms - DONE_CHECK } else { s.ms }
     s.lives[i].unseen = true
-    if s.phase is .Idle { peek(mut s, "waveform.path.ecg", "${name} is waiting", place) }
+    if s.phase is .Idle {
+        let words = gist(l.said)
+        if words.is_empty() { peek(mut s, "waveform.path.ecg", "${l.name} is waiting", l.place) } else { peek_for(mut s, l.path, l.name, words) }
+    }
     if s.settings.flat_sound { let _ = Mac.send("tone", "") }
+}
+
+/// An agent has a question.
+priv fn wonder(mut s: State, id: str) needs { Mac } {
+    let .Some(i) = life_of(s, id) else { return }
+    let l = s.lives[i].clone()
+    if !l.agent || watched(s, l) { return }
+    if talking(s) && s.talk.to == id {
+        // One after the other.
+        s.talk.picks = []
+        if s.talk.keys { s.talk.writing = l.ask.free() }
+        return
+    }
+    announce(mut s, "${l.name} asks", l.path, if l.ask.text.is_empty() { "It has a question on its own screen" } else { l.ask.text.clone() })
 }
 
 /// What the Mac reports by itself: music, charge, levels, devices, the day.
@@ -779,7 +879,8 @@ priv fn news(mut s: State, e: str) {
 /// Two fingers on the notch: down opens, up closes, sideways turns the page.
 priv fn swiped(mut s: State, way: str) needs { Mac, std.sys.Fs } {
     if way == "down" { if s.phase is .Idle { open(mut s) }; return }
-    if way == "up" { if s.phase is .Open | .Settings { enter(mut s, .Idle) }; return }
+    // On a conversation and on a long list two fingers scroll.
+    if way == "up" { if s.phase is .Open | .Settings && !talking(s) && !(s.page is .Pulse && entries(s).len() > LIST_MAX) { enter(mut s, .Idle) }; return }
     if !(s.phase is .Open) { return }
     let all = pages(s)
     // The vampires sit past the last page, on the side of the battery.
@@ -797,9 +898,10 @@ priv fn dragged(mut s: State, what: str) needs { Mac } {
         s.page = .Shelf
         enter(mut s, .Open)
     }
-    else if what == "over" { s.over = s.dragging }
-    else if what == "out" { s.over = false }
-    else if what == "off" { s.dragging = false; s.over = false }
+    else if what == "over" { s.over = s.dragging; s.gift = false }
+    else if what == "gift" { s.gift = s.dragging && !homes(s).is_empty(); s.over = s.dragging && !s.gift }
+    else if what == "out" { s.over = false; s.gift = false }
+    else if what == "off" { s.dragging = false; s.over = false; s.gift = false }
 }
 
 priv fn finish_onboarding(mut s: State) needs { Mac, std.sys.Fs } {
@@ -814,6 +916,7 @@ priv fn cancel(mut s: State) needs { Mac, std.sys.Fs } {
     if s.phase is .Onboarding { finish_onboarding(mut s); return }
     if s.phase is .Notice { enter(mut s, .Idle); return }
     if s.phase is .Settings { enter(mut s, .Open); return }
+    if talking(s) { enter(mut s, .Idle); return }
     if s.phase is .PickingApp && s.picking_ignore { s.picking_ignore = false; enter(mut s, .Settings); return }
     if !(s.phase is .Picking | .PickingApp | .PickingTask) { return }
     let wid = s.cur.win.wid
@@ -825,7 +928,8 @@ priv fn cancel(mut s: State) needs { Mac, std.sys.Fs } {
 
 /// Flips preference `which`: 0 now playing, 1 charging, 2 calendar, 3 reminders, 4 shelf,
 /// 5 levels, 6 devices, 7 swipes, 8 open on hover, 9 agents, 10 their tone, 11 the lid, 12 the
-/// nosebleed.
+/// nosebleed, 13 looking for updates, 14 shocks for apps that hang, 15 feeding by hand, 16 the key
+/// for talking, 17 notes and questions of Hermes, 18 its hands on the windows.
 pub fn flip(mut s: State, which: u64) {
     match which {
         0 => { s.settings.music = !s.settings.music; if !s.settings.music { s.track = Track {} } }
@@ -837,18 +941,24 @@ pub fn flip(mut s: State, which: u64) {
         6 => s.settings.devices = !s.settings.devices
         7 => s.settings.swipes = !s.settings.swipes
         8 => s.settings.hover = !s.settings.hover
-        9 => { s.settings.agents = !s.settings.agents; if s.page is .Pulse { s.page = .Now } }
+        9 => { s.settings.agents = !s.settings.agents; if s.page is .Pulse | .Talk { s.page = .Now } }
         10 => s.settings.flat_sound = !s.settings.flat_sound
         11 => s.settings.tilt = !s.settings.tilt
         13 => s.settings.updates = !s.settings.updates
+        14 => { s.settings.shock = !s.settings.shock; if s.care is .Silent | .Charging { s.care = .None } }
+        15 => s.settings.feed = !s.settings.feed
+        16 => s.settings.talk = !s.settings.talk
+        17 => s.settings.notes = !s.settings.notes
+        18 => s.settings.hands = !s.settings.hands
         _ => { s.settings.bleed = !s.settings.bleed; s.sample = s.settings.bleed }
     }
 }
 
 pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, std.sys.Clock, std.sys.Fs } {
     act(mut s, move msg, mut cmds)
-    // The wings may have come, gone or changed.
-    if s.phase is .Idle { fit_area(mut s) }
+    // The wings may have come, gone or changed, and a conversation needs more room than a page.
+    if s.phase is .Idle | .Open { fit_area(mut s) }
+    sync_talk(mut s)
 }
 
 priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, std.sys.Clock, std.sys.Fs } {
@@ -864,6 +974,7 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
         .Tick => tick(mut s)
         .Frame => {
             read_now(mut s)
+            if charge(s) >= 1.0 { shock(mut s) }
             if sampled(s) { s.sample = false }
             if wants_floor(s) {
                 s.looked = s.ms
@@ -959,19 +1070,66 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
         .Visit { n } => {
             if n >= s.lives.len() { return }
             s.lives[n].unseen = false
-            let l = s.lives[n]
+            let l = s.lives[n].clone()
+            if speaks(l.id) { turn_to(mut s, l.id); return }
             // Its window may be in the notch.
             let mine: Vec<u64> = []
             for it in s.items { if it.wait_life == l.id || (l.pid != 0 && it.win.pid == l.pid) { mine.push(it.win.wid) } }
             if !mine.is_empty() {
                 for wid in mine { wants_back(mut s, wid) }
                 next_return(mut s)
-            } else if l.pid != 0 || l.id.starts_with("hc:") {
-                // A session of Herdr Core has no window until somebody attaches to it.
-                let _ = if l.pid != 0 { Mac.send("front", "${l.pid}") } else { Mac.send("attach", l.id[3..]) }
+            } else if l.pid != 0 {
+                let _ = Mac.send("front", "${l.pid}")
                 enter(mut s, .Idle)
             }
         }
+        .Compose => { compose(mut s); s.talk.keys = true }
+        .Leave => { hark(mut s, false); s.talk.writing = false; s.talk.keys = false; s.page = .Pulse }
+        .Write => { if listens(s) { s.talk.writing = true } }
+        .Say => send_off(mut s)
+        .Address { n } => address(mut s, n)
+        .Answer { n } => choose(mut s, n)
+        .Halt => order(Order { act: "stop", to: s.talk.to.clone() })
+        .Show => {
+            let .Some(i) = partner(s) else { return }
+            let l = s.lives[i].clone()
+            if speaks(l.id) { order(Order { act: "open", to: l.id.clone() }) } else { let _ = Mac.send("front", "${l.pid}") }
+            enter(mut s, .Idle)
+        }
+        .Speak => { let on = s.ear is .Off; hark(mut s, on) }
+        .Tongue => {
+            if s.tongues.is_empty() { return }
+            let at = s.tongues.find_index { x => x == s.settings.tongue } ?? 0
+            s.settings.tongue = s.tongues[(at + 1) % s.tongues.len()].clone()
+            save_settings(s)
+        }
+        .TakeWindow => take_window(mut s)
+        .Hand => hand_over(mut s)
+        .Unhand => {
+            let wid = s.talk.wid
+            s.talk.wid = 0
+            wants_back(mut s, wid)
+            next_return(mut s)
+        }
+        .Unfile { n } => { if n < s.talk.files.len() { let _ = s.talk.files.remove(n) ?? "" } }
+        .GiveShelf => {
+            let paths: Vec<str> = []
+            for f in s.shelf { paths.push(f.path.clone()) }
+            give(mut s, paths)
+        }
+        .CopyLast => { let _ = Mac.send("copy", last_words(s)); s.talk.copied = s.ms }
+        .Reach { n } => { if n < s.calls.len() { let id = "call:${s.calls[n].call}"; turn_to(mut s, id) } }
+        .Read { n } => { if n < s.notes.len() { let _ = s.notes.remove(n) ?? Note {} } }
+        .Far { n } => {
+            if n >= s.links.len() || !s.links[n].far { return }
+            let name = s.links[n].name.clone()
+            if s.settings.far.contains(name) { s.settings.far.retain { x => x != name } } else { s.settings.far.push(name) }
+            s.links[n].on = !s.links[n].on
+            save_settings(s)
+            apply(mut s)
+        }
+        .CopyPlugin => { let _ = Mac.send("copy", PLUGIN_LINE); s.talk.copied = s.ms }
+        .GetHermes => { let _ = Mac.send("open", "https://hermes-agent.nousresearch.com") }
         .GoTo { pid } => {
             let _ = Mac.send("front", "$pid")
             enter(mut s, .Idle)
@@ -980,6 +1138,9 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             let _ = Mac.send("quit", "$pid")
             s.drain.apps.retain { d => d.pid != pid }
         }
+        .Hold { down } => hold(mut s, down)
+        .Shock => shock(mut s)
+        .Spare => spare(mut s)
         .OpenFile { id } => { let _ = Mac.send("open", file_path(s, id)) }
         .CarryFile { id } => { let _ = Mac.send("carry", "${id}:${file_path(s, id)}") }
         .DropFile { id } => take_off_shelf(mut s, id)
@@ -1088,6 +1249,13 @@ priv fn tick(mut s: State) needs { Mac, std.sys.Clock, std.sys.Fs } {
     read_now(mut s)
     if s.phase is .Shooting | .Swallowing | .Spitting && s.ms - s.began > LATE { hurry(mut s) }
     if s.phase is .Onboarding { s.perms = Mac.permissions() }
+    discharge(mut s)
+    forget_calls(mut s)
+    if talking(s) {
+        // A screen on another machine has to be asked for.
+        if s.talk.to.starts_with("hc:") && s.now.secs % 2 == 0 { order(Order { act: "read", to: s.talk.to.clone() }) }
+        if s.talk.keys && !s.talk.writing && !s.inside && s.now.secs >= s.closes { enter(mut s, .Idle) }
+    }
     let rang = false
     for it in s.items.clone() {
         if !it.is_due(s.now) { continue }
@@ -1119,12 +1287,13 @@ pub fn shell(s: State, mut sh: ui.app.Shell<u8, Msg>) {
     sh.on_quit(.Quit)
     if s.fd >= 0 { sh.fd(s.fd, .Wake) }
     // Liquid that only drifts needs fewer frames; springs draw theirs whenever they move.
-    let slow = s.phase is .Open && s.page is .Now | .Pulse
+    let slow = s.phase is .Open && (s.page is .Now | .Pulse | .Talk || (s.page is .Arrest && !shaking(s)))
     if alive(s) { sh.every("frame", std.time.millis(if slow { 33 } else { 16 }), .Frame) }
-    else if s.phase is .Idle && wing(s) is .Pulse { sh.every("beat", std.time.millis(60), .Frame) }
+    else if s.phase is .Idle && wing(s) is .Pulse | .Arrest { sh.every("beat", std.time.millis(60), .Frame) }
     else if s.phase is .Idle && wing(s) is .Music { sh.every("drip", std.time.millis(40), .Frame) }
+    else if s.phase is .Idle && wing(s) is .Soon { sh.every("heart", std.time.millis(heart_pace(s)), .Frame) }
     if bleeding(s) { sh.every("bleed", std.time.millis(bleed_pace(s)), .Frame) }
-    if !(s.phase is .Idle) || !s.items.is_empty() || flashing(s) || soon(s) is .Some { sh.every("tick", std.time.millis(1_000), .Tick) }
+    if !(s.phase is .Idle) || !s.items.is_empty() || flashing(s) || arrested(s) || !s.calls.is_empty() || wing(s) is .Ask || soon(s) is .Some { sh.every("tick", std.time.millis(1_000), .Tick) }
     else if !s.day.plans.is_empty() { sh.every("minute", std.time.millis(20_000), .Tick) }
 }
 
@@ -1200,6 +1369,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs } {
             apply(mut s)
             watch(s)
             let _ = Mac.send("updates", if s.settings.updates { "1" } else { "0" })
+            let _ = Mac.send("tongues", "")
             for f in s.shelf { let _ = Mac.send("thumb", "${f.id}:${f.path}") }
             if !s.settings.onboarded { s.step = 0; enter(mut s, .Onboarding) }
             r.wake_now()

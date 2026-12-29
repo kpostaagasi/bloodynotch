@@ -1,0 +1,54 @@
+/// Steps, messages and screens in words.
+namespace bloodynotch
+
+test "every agent has its own names for the same few steps" {
+    assert doing_of("Bash", "cd /Users/me/site && npm test").on == "npm test"
+    assert doing_of("exec_command", "ls -la").verb == "Runs"
+    assert doing_of("terminal", "make\n  all").on == "make all"
+    assert doing_of("Edit", "/Users/me/site/main.blood").on == "main.blood"
+    assert doing_of("replace_file_content", "/a/b.rs").verb == "Edits"
+    assert doing_of("apply_patch", "*** Begin Patch\n*** Update File: src/lib.rs\n@@").on == "lib.rs"
+    assert doing_of("read_file", "/a/b.md").verb == "Reads" && doing_of("view_file", "/a/b.md").verb == "Reads"
+    assert doing_of("WebSearch", "blood lang").verb == "Looks up" && doing_of("search_files", "TODO").verb == "Searches"
+    assert doing_of("browser_exec", "").verb == "Uses the browser"
+    assert doing_of("TodoWrite", "").verb == "Plans its steps" && doing_of("Task", "review").verb == "Sends a helper"
+    assert doing_of("AskUserQuestion", "").verb == "Asks you" && doing_of("delegate_task", "").verb == "Sends a helper"
+    assert doing_of("mcp__github__list_issues", "").on != "mcp__github__list_issues"
+    assert doing_of("thinking", "").verb == "Thinks" && doing_of("", "x").verb.is_empty()
+    assert doing_of("frobnicate", "").on == "frobnicate"
+}
+
+test "markup is left out" {
+    assert plain("## Done\n\nThe **three** tests in `main.blood` pass.") == "Done\n\nThe three tests in main.blood pass."
+    assert plain("- one\n* two") == "• one\n• two"
+    assert plain("See [the log](https://example.com/a) and a[0].") == "See the log and a[0]."
+    assert plain("```sh\nmake\n```") == "make"
+    assert plain("2 * 3 is 6, işte böyle") == "2 * 3 is 6, işte böyle"
+}
+
+test "the sentence that matters is the question at the end, or how it begins" {
+    assert gist("Done. All 43 tests pass. I also cleaned up.") == "Done. All 43 tests pass."
+    assert gist("I found two ways to do it.\n\nThe first is faster. Shall I go on with that?") == "Shall I go on with that?"
+    assert gist("**Fixed the race.** It came from the timer.") == "Fixed the race."
+    assert gist("").is_empty() && gist("  \n ").is_empty()
+}
+
+test "a permission of Claude Code is read off its screen" {
+    let a = question_on("Bash command\nnpm run build\nBuild the project\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don't ask again for npm run build commands in /Users/me/site\n3. No, and tell Claude what to do differently (esc)")
+    assert a.kind == "keys" && a.here() && !a.free()
+    assert a.text == "Do you want to proceed?" && a.more == "Bash command\nnpm run build\nBuild the project"
+    assert a.choices.len() == 3 && a.choices[0] == "Yes" && a.choices[2] == "No, and tell Claude what to do differently"
+}
+
+test "a permission of Codex is read off its screen" {
+    let a = question_on("Would you like to run the following command?\nReason: it needs the network\n$ curl example.com\n› 1. Yes, proceed (y)\n2. Yes, and don't ask again for commands that start with `curl` (p)\n3. No, and tell Codex what to do differently (esc)\nPress enter to confirm or esc to cancel")
+    assert a.text == "Would you like to run the following command?" && a.more == "Reason: it needs the network\n$ curl example.com"
+    assert a.choices.len() == 3 && a.choices[0] == "Yes, proceed"
+}
+
+test "numbers in a text are no answers, and a screen without any is answered there" {
+    let a = question_on("1. Open the file\n2. Close it\nWhich fruit do you like?\n> 1. Apple\nRed and crunchy\n2. Banana\nLong and yellow")
+    assert a.text == "Which fruit do you like?" && a.choices.len() == 2 && a.choices[1] == "Banana"
+    assert !question_on("Allow once  Allow always  Reject").here()
+    assert question_on("Allow once  Allow always  Reject").open()
+}

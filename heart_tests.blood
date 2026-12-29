@@ -1,0 +1,57 @@
+/// The heart before a meeting: how fast it goes, and that it never stumbles.
+namespace bloodynotch
+
+test "the heart is calm at first and races at the end" {
+    assert heart_rate(600_000) == 52.0
+    assert heart_rate(300_000) < 85.0
+    assert heart_rate(60_000) > 140.0
+    assert heart_rate(0) == 168.0 && heart_rate(-30_000) == 168.0
+}
+
+test "beats only ever go forwards, and never two at once" {
+    let was = heart_beats(600_000)
+    assert was == 0.0
+    let left: i64 = 600_000
+    while left > -60_000 {
+        left -= 20
+        let n = heart_beats(left)
+        // Twenty milliseconds are at most a sixteenth of a beat.
+        assert n > was && n - was < 0.0625
+        was = n
+    }
+    // About ninety a minute on average, then a minute at full speed.
+    assert was > 1_060.0 && was < 1_090.0
+}
+
+test "a beat is over before the next one begins" {
+    let left: i64 = 600_000
+    while left > -60_000 {
+        left -= 7
+        let at = into_beat(left)
+        assert at >= 0 && at.to_f32() <= 60_000.0 / heart_rate(left) + 1.0
+        let k = squeeze(at)
+        assert k >= 0.0 && k <= 1.05
+    }
+    assert squeeze(0) < 0.25 && squeeze(STROKES_MS) == 0.0 && squeeze(70) > 0.99
+}
+
+test "a resting heart asks for few frames and never sleeps through a beat" {
+    provide { CalmMac, std.sys.MemFs } {
+        let s = rested()
+        s.ms = s.now.secs * 1_000
+        s.day = Day { access: 1, plans: [meeting(s.now.secs + 540)] }
+        assert wing(s) is .Soon
+        let frames: u64 = 0
+        let from = s.ms
+        while s.ms - from < 60_000 {
+            let n = heart_beats(meeting_in(s))
+            let step = heart_pace(s)
+            assert step >= 25 && step <= 400
+            s.ms += step
+            // The next frame is never more than a sliver into the next beat.
+            assert heart_beats(meeting_in(s)).to_i64() <= n.to_i64() + 1
+            frames += 1
+        }
+        assert frames > 500 && frames < 1_000
+    }
+}

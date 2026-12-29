@@ -21,7 +21,7 @@ pub enum Phase {
 }
 
 @derive(Copy, Eq, std.Show)
-pub enum Page { Now, Pool, Shelf, Pulse, Vampires }
+pub enum Page { Now, Pool, Shelf, Pulse, Vampires, Arrest, Talk }
 
 /// What stands beside the player.
 @derive(Copy, Eq, std.Show)
@@ -144,8 +144,21 @@ pub struct Settings {
     pub tilt: bool = false
     /// The notch bleeds while the Mac runs hot.
     pub bleed: bool = true
+    /// An app that has stopped answering shows a flat line, and can be shocked.
+    pub shock: bool = true
+    /// A window dragged to the notch by hand is swallowed.
+    pub feed: bool = true
     /// Look for a new version once a day.
     pub updates: bool = true
+    /// The key that opens a line to an agent, and the language people speak into it.
+    pub talk: bool = true
+    pub tongue: str = ""
+    /// Machines besides this Mac whose Hermes the notch listens to, and the one written to last.
+    pub far: Vec<str> = []
+    pub home: str = ""
+    /// Hermes may leave notes and ask questions here, and put windows away.
+    pub notes: bool = true
+    pub hands: bool = false
     /// Index into the bridge's swallow shortcut presets.
     pub hotkey: u64 = 0
     pub ignore: Vec<Ignored> = []
@@ -232,6 +245,13 @@ pub struct State {
     /// When the first of them showed up, and the way the blood in each vessel has come since.
     pub drunk_from: i64 = 0
     pub flowed: Vec<f32> = [0.0, 17.0, 34.0, 8.0]
+    /// An app that does not answer, how it is doing and since when, in Unix milliseconds.
+    pub patient: Patient = Patient {}
+    pub care: Care = .None
+    pub care_from: i64 = 0
+    /// Whether it took a shock to bring it back, and the process that is to be left alone.
+    pub shocked: bool = false
+    pub spared: u64 = 0
     /// How hot the Mac calls itself: 0 fine, 1 fair, 2 serious, 3 critical.
     pub heat: u64 = 0
     /// When the nosebleed began, in Unix milliseconds.
@@ -262,9 +282,33 @@ pub struct State {
     pub peek_sub: str = ""
     /// The line is about a new version, so the notch opens there.
     pub peek_news: bool = false
+    /// The app whose icon stands in front, and whether the line gets more room.
+    pub peek_path: str = ""
+    pub peek_wide: bool = false
 
     pub news: News = News {}
     pub login: bool = false
+
+    /// The conversation on the page, what was left unsent in others, and those that began here.
+    pub talk: Talk = Talk {}
+    pub drafts: Vec<Draft> = []
+    pub mine: Vec<str> = []
+    pub links: Vec<Link> = []
+    /// What the bridge was last told about Hermes.
+    pub told: str = ""
+    /// Questions and notes that came through Hermes's own tool.
+    pub calls: Vec<Call> = []
+    pub notes: Vec<Note> = []
+    /// The call whose windows are on their way in.
+    pub serving: str = ""
+    pub ear: Ear = .Off
+    pub tongues: Vec<str> = []
+    /// The pointer is on the open panel.
+    pub inside: bool = false
+    /// Files are held over the half that belongs to an agent.
+    pub gift: bool = false
+    /// A window is being carried to the notch by hand.
+    pub near: bool = false
     pub settings: Settings = Settings {}
     pub file: str = ""
     pub sfile: str = ""
@@ -317,6 +361,42 @@ pub enum Msg {
     /// Go to an app, or quit it because it drinks too much.
     GoTo { pid: u64 }
     Stake { pid: u64 }
+    /// The button of the shock went down or up.
+    Hold { down: bool }
+    /// Shock again, or leave the app alone.
+    Shock
+    Spare
+    /// A new conversation, or back from one to the list.
+    Compose
+    Leave
+    /// The line to write in was clicked; Return; the next machine or agent to write to.
+    Write
+    Say
+    Address { n: u64 }
+    /// Answer `n` of the question on the page.
+    Answer { n: u64 }
+    /// End its turn, or go to where it runs.
+    Halt
+    Show
+    /// Speak instead of writing, and in another language.
+    Speak
+    Tongue
+    /// Take the front window along, or the one the picker asks about; let window and files go.
+    TakeWindow
+    Hand
+    Unhand
+    Unfile { n: u64 }
+    /// The files on the shelf go to an agent.
+    GiveShelf
+    CopyLast
+    /// Open question `n` of Hermes's tool, or put a note away.
+    Reach { n: u64 }
+    Read { n: u64 }
+    /// Listen to machine `n`, or stop.
+    Far { n: u64 }
+    /// Copy the line that adds the plugin to Hermes.
+    CopyPlugin
+    GetHermes
     /// Tick off the reminder the current window waits for, or hand the window over without that.
     PayUp
     GiveIn
@@ -394,7 +474,7 @@ pub fn soon(s: State) -> Option<u64> {
     if !s.settings.calendar { return .None }
     for i in 0..s.day.plans.len() {
         let p = s.day.plans[i]
-        if !p.all_day && !p.todo && p.start - s.now.secs <= 600 && s.now.secs - p.start < 60 { return .Some(i) }
+        if !p.all_day && !p.todo && p.start - s.now.secs <= HEART_BEFORE && s.now.secs - p.start < HEART_AFTER { return .Some(i) }
     }
     .None
 }
@@ -421,7 +501,8 @@ pub fn after_today(s: State) -> Option<u64> {
     .None
 }
 
-/// The pages of the open panel, in order. The vampires live behind the battery instead.
+/// The pages of the open panel, in order. The vampires live behind the battery instead, and an app
+/// without a pulse has a page only while it needs one.
 pub fn pages(s: State) -> Vec<Page> {
     let out: Vec<Page> = [.Now, .Pool]
     if s.settings.shelf { out.push(.Shelf) }
@@ -445,10 +526,11 @@ pub fn alive(s: State) -> bool {
         .Shooting | .Swallowing | .Spitting => true
         .Open => {
             s.page is .Pool || s.dragging || (s.page is .Now && s.track.playing) || showing_level(s)
-                || (s.page is .Vampires && !s.drain.apps.is_empty()) || (s.page is .Pulse && tracing(s, SWEEP.to_i64() + 1))
+                || (s.page is .Talk && (!(s.ear is .Off) || at_work(s)))
+                || (s.page is .Arrest && arrested(s)) || (s.page is .Vampires && !s.drain.apps.is_empty()) || (s.page is .Pulse && tracing(s, SWEEP.to_i64() + 1))
         }
         .Onboarding => true
-        .Idle => showing_level(s) || peeking(s) || finishing(s) || s.lid.lean() > 0.03
+        .Idle => showing_level(s) || peeking(s) || finishing(s) || shaking(s) || s.near || s.lid.lean() > 0.03
         _ => false
     }
 }

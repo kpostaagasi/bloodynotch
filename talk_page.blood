@@ -1,0 +1,325 @@
+/// The page of a conversation: a question with its answers, what an agent says, or a line for a new one.
+namespace bloodynotch
+
+/// Height of the page below the notch.
+const TALK_H: f32 = 206.0
+/// The box for a new task: where it begins below the notch, and how high it is.
+const COMPOSE_Y: f32 = 46.0
+const COMPOSE_H: f32 = 104.0
+/// Room at the right end of the line for its buttons.
+const BAR_KEYS: f32 = 84.0
+const INNER: f32 = 600.0
+
+/// Height of the line to answer in. It grows with what is written, up to four lines.
+pub fn bar_h(s: State) -> f32 {
+    let rows: u64 = 0
+    for l in s.talk.draft.lines() { rows += 1 + letters(l) / 72 }
+    if s.talk.draft.ends_with("\n") { rows += 1 }
+    34.0 + 17.0 * (if rows > 4 { 3.0 } else if rows > 1 { (rows - 1).to_f32() } else { 0.0 })
+}
+
+priv fn draw_talk(s: State, w: f32, mut v: ui.View<Msg>) {
+    let q = asked(s)
+    let nh = s.geo.notch_h
+    v.row("head", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: nh + 40.0 }, gap: 9.0, align: .Center, pad: ui.Insets { left: 14.0, right: 16.0, top: nh + 8.0 } }) { mut v => draw_talk_head(s, q, mut v) }
+    if composing(s) && !q.open() { draw_compose(s, w, mut v); return }
+    let bar = if listens(s) { bar_h(s) } else { 0.0 }
+    // What the head and the line leave, with a little air between them.
+    let room = TALK_H - 46.0 - 12.0 - (if bar > 0.0 { bar + 8.0 } else { 0.0 })
+    v.col("body", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: nh + 46.0 + room }, pad: ui.Insets { left: 20.0, right: 20.0, top: nh + 46.0 } }) { mut v =>
+        if q.open() { draw_ask(s, q, room, mut v) } else { draw_words(s, room, mut v) }
+    }
+    if bar > 0.0 { draw_bar(s, bar, mut v) }
+}
+
+// ---------------------------------------------------------------- head
+
+priv fn draw_talk_head(s: State, q: Ask, mut v: ui.View<Msg>) {
+    dot_button("back", "chevron.left", "All agents", 24.0, 10.0, false, Msg.Leave, mut v)
+    if s.talk.to.starts_with("call:") {
+        app_icon("i", hermes_path(s), 22.0, mut v)
+        v.text("n", "Hermes asks", cap_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+        return
+    }
+    if composing(s) && !q.open() { draw_address(s, mut v); return }
+    let .Some(i) = partner(s) else { v.text("n", "This conversation is over", cap_st(ink_2(), font(14.5, ui.FACE_SEMIBOLD), mut v)); return }
+    let l = s.lives[i]
+    if l.path.is_empty() { symbol("i", "terminal", 18.0, ink_2(), mut v) } else { app_icon("i", l.path, 22.0, mut v) }
+    let head = font(14.5, ui.FACE_SEMIBOLD)
+    let name = if q.open() { "${l.name} asks" } else { l.name.clone() }
+    v.text("n", name, cap_st(ink(), head, mut v))
+    let about = about_of(l)
+    // The name, the icons at both ends and what stands on the right take their share.
+    let room = 640.0 - 14.0 - 24.0 - 9.0 - 22.0 - 9.0 - v.measure_text(name, head) - 9.0 - 210.0
+    if !about.is_empty() && room > 40.0 { v.text("p", fit(about, font(12.0), room, mut v), cap_st(ink_2(), font(12.0), mut v)) }
+    v.space()
+    if l.full >= 50.0 {
+        gauge("mem", 14.0, 1.0 - l.full.to_f32() / 100.0, mut v)
+        v.text("full", "${l.full.to_i64()}% full", cap_st(ink_2(), font(11.0, ui.FACE_MEDIUM), mut v))
+        v.spacer("g", .Fixed { pt: 4.0 }, .Fill)
+    }
+    if l.working && !q.open() {
+        v.text("t", mmss(l.worked(s.ms)), cap_st(ink(), number(14.5), mut v))
+        if speaks(l.id) { pill("stop", "", "Stop", .Ghost, Msg.Halt, mut v) }
+    } else if !q.open() && !last_words(s).is_empty() {
+        let just = s.ms - s.talk.copied < 1_600
+        dot_button("copy", if just { "checkmark" } else { "doc.on.doc" }, if just { "Copied" } else { "Copy its answer" }, 26.0, 12.0, just, Msg.CopyLast, mut v)
+    }
+    pill("open", "", if l.id.starts_with("hm:") { "Open" } else { "Go there" }, .Quiet, Msg.Show, mut v)
+}
+
+/// What the conversation is about and where it runs.
+pub fn about_of(l: Life) -> str {
+    if l.title.is_empty() { return l.place.clone() }
+    if l.id.starts_with("hm:") && !l.place.is_empty() { "${l.title}, on ${l.place}" } else { l.title.clone() }
+}
+
+/// Where the new task goes.
+priv fn draw_address(s: State, mut v: ui.View<Msg>) {
+    app_icon("i", hermes_path(s), 22.0, mut v)
+    v.text("n", "New task for Hermes", cap_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+    v.space()
+    let all = homes(s)
+    if all.len() < 2 { return }
+    for i in all {
+        let on = s.talk.to == "new:${s.links[i].name}"
+        let st = v.style(ui.Style { bg: .Some(if on { surf(0.16) } else { ui.Color.clear() }), hover_bg: .Some(surf(if on { 0.16 } else { 0.1 })), corners: ui.CornerShape.Capsule })
+        let tx = v.style(ui.Style { color: .Some(if on { ink() } else { ink_2() }), hover_color: .Some(ink()), font: font(12.0, ui.FACE_MEDIUM), text_trim: ui.TextTrim.Cap, inherit_hover: true })
+        v.row_at("to", i, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: st }) { mut v =>
+            v.on_click(Msg.Address { n: i })
+            v.describe_click_label("Give it to Hermes on ${s.links[i].label}")
+            v.text("l", s.links[i].label, tx)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- questions
+
+priv fn draw_ask(s: State, q: Ask, room: f32, mut v: ui.View<Msg>) {
+    let n = q.choices.len()
+    if !q.here() {
+        v.text_box("t", if q.text.is_empty() { "It has a question on its own screen." } else { plain(q.text) }, .Fixed { pt: INNER }, .Hug, text_st(ink(), font(13.5, ui.FACE_MEDIUM), mut v))
+        v.spacer("g", .Fill, .Fixed { pt: 6.0 })
+        for i in 0..n { if i < 4 { line_ix(i, "${i + 1}  ${plain(q.choices[i])}", INNER, ink_2(), font(12.5), mut v) } }
+        if n == 0 { v.text("s", "It can only be answered there.", text_st(ink_2(), font(12.0), mut v)) }
+        return
+    }
+    // Short answers share a row, long ones have two lines each.
+    let widest: u64 = 0
+    for c in q.choices { widest = std.num.max(widest, letters(plain(c))) }
+    let cols: u64 = if n == 0 { 1 } else if widest <= 14 || (n == 2 && widest <= 44) || (n == 3 && widest <= 24) { n } else if n == 1 { 1 } else { 2 }
+    let rows = (n + cols - 1) / cols
+    let cw = (INNER - 6.0 * (cols - 1).to_f32()) / cols.to_f32()
+    let ch: f32 = if widest.to_f32() * 6.9 > cw - 46.0 { 42.0 } else { 34.0 }
+    let send: f32 = if q.many { 32.0 } else { 0.0 }
+    let low = if n == 0 { 0.0 } else { rows.to_f32() * ch + 6.0 * (rows - 1).to_f32() }
+    let top = room - low - send - (if n == 0 { 0.0 } else { 8.0 })
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("q", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: top }, gap: 6.0, style: clip }) { mut v =>
+        let text = plain(q.text)
+        let long = letters(text) > 170
+        v.text_box("t", if q.left > 1 { "${text} (${q.left} to go)" } else { text }, .Fixed { pt: INNER }, .Hug, text_st(ink(), font(if long { 12.5 } else { 14.0 }, ui.FACE_MEDIUM), mut v))
+        if !q.more.is_empty() { draw_command(q.more, mut v) }
+    }
+    v.spacer("g", .Fill, .Fixed { pt: 8.0 })
+    for r in 0..rows {
+        v.row_ix(r, ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: ch + 6.0 }, gap: 6.0, align: .Start }) { mut v =>
+            for c in 0..cols { if r * cols + c < n { draw_choice(s, q, r * cols + c, cw, ch, mut v) } }
+        }
+    }
+    if q.many {
+        v.row("many", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: 28.0 }, gap: 10.0, align: .Center }) { mut v =>
+            pill("go", "", "Answer", if s.talk.picks.is_empty() { .Quiet } else { .Red }, Msg.Say, mut v)
+            v.text("h", "Several may be right.", cap_st(ink_2(), font(11.5), mut v))
+        }
+    }
+}
+
+/// The command a permission is about, in its own letters.
+priv fn draw_command(more: str, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(surf(0.075)), radius: 9.0, squircle: true })
+    v.col("cmd", ui.Box { w: .Fixed { pt: INNER }, h: .Hug, gap: 1.0, pad: ui.Insets.xy(10.0, 6.0), style: st }) { mut v =>
+        let ls = full_lines(more)
+        for i in 0..ls.len() { if i < 3 { line_ix(i, ls[i], INNER - 20.0, surf(0.82), font(11.5, ui.FACE_MONO), mut v) } }
+    }
+}
+
+priv fn line_ix(i: u64, s: str, w: f32, color: ui.Color, f: ui.Font, mut v: ui.View<Msg>) {
+    v.row_ix(i, ui.Box { w: .Fixed { pt: w } }) { mut v => line("l", s, w, color, f, mut v) }
+}
+
+/// One answer. Blood rises in it while the pointer is there, and stays where it was ticked.
+priv fn draw_choice(s: State, q: Ask, i: u64, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let on = s.talk.picks.contains(i)
+    let hot = v.hover_within(v.id_at("pick", i))
+    let k = v.spring("pick${i}", if hot || on { 1.0 } else { 0.0 }, motion.REFLOW)
+    let cell = v.style(ui.Style { bg: .Some(surf(0.095)), radius: 11.0, squircle: true, clip_children: true })
+    let label = plain(q.choices[i])
+    let room = w - 10.0 - 8.0 - 8.0 - 10.0
+    v.stack_at("pick", i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: cell }) { mut v =>
+        v.on_click(Msg.Answer { n: i })
+        v.describe_click_label(label)
+        if k > 0.004 { v.canvas_static("rise", ui.Size { w, h }) { mut c => paint_pool(mut c, w, h, h + 3.0 - (h + 9.0) * k, k * 5.0, 3.0 * (1.0 - k), i.to_f32() * 70.0, blood(1.0)) } }
+        v.row("in", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h }, gap: 8.0, align: .Center, pad: ui.Insets { left: 10.0, right: 10.0 } }) { mut v =>
+            v.row("n", ui.Box { w: .Fixed { pt: 8.0 }, justify: .Center }) { mut v => v.text("d", "${i + 1}", cap_st(ui.Color.mix_srgb(ink_3(), ink(), k), number(13.0), mut v)) }
+            if h > 40.0 { v.text_box("l", fit(label, font(11.5, ui.FACE_MEDIUM), room * 1.9, mut v), .Fixed { pt: room }, .Hug, text_st(ink(), font(11.5, ui.FACE_MEDIUM), mut v)) }
+            else { line("l", label, room, ink(), font(12.5, ui.FACE_MEDIUM), mut v) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what it says
+
+priv fn draw_words(s: State, room: f32, mut v: ui.View<Msg>) {
+    let .Some(i) = partner(s) else { return }
+    let l = s.lives[i]
+    let words = if l.working { plain(l.said) } else { plain(last_words(s)) }
+    let foot: f32 = if l.working { 24.0 } else { 0.0 }
+    if words.is_empty() && !s.talk.screen.is_empty() { draw_screen(s.talk.screen, room - foot, mut v) }
+    else if l.working {
+        // The newest lines stay in sight while it writes.
+        let clip = v.style(ui.Style { clip_children: true })
+        v.col("live", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: room - foot }, justify: .End, style: clip }) { mut v =>
+            v.text_box("t", if words.is_empty() { "It has just begun." } else { words.clone() }, .Fixed { pt: INNER }, .Hug, text_st(if words.is_empty() { ink_2() } else { ink() }, font(13.0), mut v))
+        }
+    } else {
+        v.scroll("said", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: room } }) { mut v =>
+            v.text_box("t", if words.is_empty() { "Nothing was said yet." } else { words.clone() }, .Fixed { pt: INNER - 10.0 }, .Hug, text_st(if words.is_empty() { ink_2() } else { ink() }, font(13.0), mut v))
+        }
+    }
+    if l.working {
+        v.row("now", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: foot }, gap: 6.0, align: .Center }) { mut v =>
+            draw_doing(l, 440.0, font(12.0), mut v)
+            v.space()
+            v.canvas("p", ui.Size { w: 110.0, h: foot }) { mut c, _ => paint_trace(mut c, 110.0, foot * 0.62, foot * 0.46, 1.6, 4, l.beats, s.ms) }
+        }
+    }
+}
+
+/// "Edits" in grey and "main.blood" in cream, on one line.
+priv fn draw_doing(l: Life, w: f32, f: ui.Font, mut v: ui.View<Msg>) {
+    let verb = if l.kids > 0 && l.doing.verb.is_empty() { "Waits for ${l.kids} helpers" } else if l.doing.verb.is_empty() { "Writes" } else { l.doing.verb.clone() }
+    v.row("doing", ui.Box { w: .Fixed { pt: w }, gap: 5.0, align: .Center }) { mut v =>
+        v.text("v", verb, text_st(ink_2(), f, mut v))
+        let left = w - v.measure_text(verb, f) - 5.0
+        if !l.doing.on.is_empty() && left > 30.0 { line("o", l.doing.on, left, ink(), f, mut v) }
+    }
+}
+
+/// The last lines of a terminal, for an agent that keeps no journal we can read.
+priv fn draw_screen(screen: str, room: f32, mut v: ui.View<Msg>) {
+    let ls = full_lines(screen)
+    let n = (room / 14.0).to_u64()
+    let from = if ls.len() > n { ls.len() - n } else { 0 }
+    v.col("screen", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: room }, justify: .End }) { mut v =>
+        for i in from..ls.len() { line_ix(i, ls[i], INNER, surf(0.78), font(10.5, ui.FACE_MONO), mut v) }
+    }
+}
+
+// ---------------------------------------------------------------- the line
+
+/// The line at the foot of a conversation. The bridge lays its field over it while somebody writes.
+priv fn draw_bar(s: State, h: f32, mut v: ui.View<Msg>) {
+    let y = s.geo.notch_h + TALK_H - 12.0 - h
+    let box_st = v.style(ui.Style { bg: .Some(surf(if s.talk.writing { 0.11 } else { 0.075 })), hover_bg: .Some(surf(0.11)), radius: 14.0, squircle: true })
+    v.col("bar", ui.Box { w: .Fixed { pt: PANEL_W }, pad: ui.Insets { left: 20.0, top: y } }) { mut v =>
+        v.row("in", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: h }, align: .Center, pad: ui.Insets { left: 14.0, right: 5.0 }, style: box_st }) { mut v =>
+            if !s.talk.writing { v.on_click(Msg.Write); v.describe_click_label("Write to it") }
+            v.row("t", ui.Box { w: .Fixed { pt: INNER - 14.0 - BAR_KEYS - 4.0 }, align: .Center }) { mut v => draw_unwritten(s, INNER - 14.0 - BAR_KEYS - 8.0, mut v) }
+            v.space()
+            draw_line_keys(s, mut v)
+        }
+    }
+}
+
+/// What stands in the line while the field is not there: the draft, or what it is for.
+priv fn draw_unwritten(s: State, w: f32, mut v: ui.View<Msg>) {
+    if !s.talk.failed.is_empty() { line("f", s.talk.failed, w, fresh(1.0), font(12.5), mut v); return }
+    if s.talk.writing { return }
+    if s.talk.draft.is_empty() { v.text("h", hint(s), text_st(ink_3(), font(13.5), mut v)) } else { line("d", one_line(s.talk.draft), w, ink(), font(13.5), mut v) }
+}
+
+/// Speak, in which language, and send.
+priv fn draw_line_keys(s: State, mut v: ui.View<Msg>) {
+    v.row("keys", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+        if s.tongues.len() > 1 {
+            let st = v.style(ui.Style { color: .Some(ink_3()), hover_color: .Some(ink()), font: font(11.0, ui.FACE_SEMIBOLD), text_trim: ui.TextTrim.Cap, inherit_hover: true })
+            v.row("tg", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+                v.on_click(Msg.Tongue)
+                v.describe_click_label("Speak another language")
+                v.text("l", tongue_name(tongue(s)), st)
+            }
+        }
+        let on = !(s.ear is .Off)
+        let beat = if s.ear is .On { 0.5 + 0.5 * std.f32.sin(s.t * 5.0) } else { 0.0 }
+        let ear = v.style(ui.Style { bg: .Some(if on { ui.Color.mix_srgb(clot(1.0), blood(1.0), beat) } else { ui.Color.clear() }), hover_bg: .Some(if on { blood(1.0) } else { surf(0.16) }), corners: ui.CornerShape.Circle })
+        v.row("ear", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: ear }) { mut v =>
+            v.on_click(Msg.Speak)
+            v.describe_click_label(if on { "Stop listening" } else { "Speak instead" })
+            symbol("m", "mic.fill", 12.5, if on { ink() } else { surf(0.66) }, mut v)
+        }
+        let ready = !s.talk.draft.trim().is_empty()
+        let go = v.style(ui.Style { bg: .Some(if ready { blood(1.0) } else { surf(0.14) }), hover_bg: .Some(if ready { fresh(1.0) } else { surf(0.14) }), pressed_bg: .Some(clot(1.0)), corners: ui.CornerShape.Circle })
+        v.row("go", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: go }) { mut v =>
+            v.on_click(Msg.Say)
+            v.describe_click_label("Send")
+            symbol("a", "arrow.up", 11.5, if ready { ink() } else { ink_3() }, mut v)
+        }
+    }
+}
+
+/// "TR" for "tr-TR".
+pub fn tongue_name(t: str) -> str { if t.len() < 2 { "" } else { t[0..2].upper() } }
+
+// ---------------------------------------------------------------- a new task
+
+priv fn draw_compose(s: State, w: f32, mut v: ui.View<Msg>) {
+    let nh = s.geo.notch_h
+    if homes(s).is_empty() { draw_no_hermes(s, w, mut v); return }
+    let box_st = v.style(ui.Style { bg: .Some(surf(if s.talk.writing { 0.1 } else { 0.075 })), hover_bg: .Some(surf(0.1)), radius: 14.0, squircle: true })
+    v.col("paper", ui.Box { w: .Fixed { pt: w }, pad: ui.Insets { left: 20.0, top: nh + COMPOSE_Y } }) { mut v =>
+        v.col("in", ui.Box { w: .Fixed { pt: INNER }, h: .Fixed { pt: COMPOSE_H }, pad: ui.Insets.xy(14.0, 11.0), style: box_st }) { mut v =>
+            if !s.talk.writing {
+                v.on_click(Msg.Write)
+                v.describe_click_label("Write the task")
+                let none = s.talk.draft.is_empty()
+                v.text_box("t", if none { hint(s) } else { s.talk.draft.clone() }, .Fixed { pt: INNER - 28.0 }, .Hug, text_st(if none { ink_3() } else { ink() }, font(14.0), mut v))
+            }
+        }
+    }
+    v.col("foot", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: nh + TALK_H }, justify: .End }) { mut v =>
+        v.row("do", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 28.0 + 12.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: 20.0, right: 20.0, bottom: 12.0 } }) { mut v =>
+            if !s.talk.failed.is_empty() { line("f", s.talk.failed, 460.0, fresh(1.0), font(12.0), mut v) }
+            else {
+                if index_of(s.items, s.talk.wid) is .Some(i) { draw_along("win", s.items[i].win.path, if s.items[i].win.title.is_empty() { s.items[i].win.app.clone() } else { s.items[i].win.title.clone() }, Msg.Unhand, mut v) }
+                else { pill("take", "macwindow", "Take the front window", .Quiet, Msg.TakeWindow, mut v) }
+                for i in 0..s.talk.files.len() { if i < 2 { draw_along("file${i}", s.talk.files[i], file_name(s.talk.files[i]), Msg.Unfile { n: i }, mut v) } }
+                if s.talk.files.len() > 2 { v.text("more", "+${s.talk.files.len() - 2}", cap_st(ink_2(), number(13.0), mut v)) }
+            }
+            v.space()
+            draw_line_keys(s, mut v)
+        }
+    }
+}
+
+/// Something that goes along with the message, and a way to leave it here.
+priv fn draw_along(key: str, path: str, name: str, move drop: Msg, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(surf(0.13)), corners: ui.CornerShape.Capsule })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: 6.0, right: 2.0 }, style: st }) { mut v =>
+        app_icon("i", path, 17.0, mut v)
+        v.text("n", fit(name, font(11.5, ui.FACE_MEDIUM), 130.0, mut v), cap_st(ink(), font(11.5, ui.FACE_MEDIUM), mut v))
+        dot_button("x", "xmark", "Leave ${name} out", 20.0, 8.0, false, move drop, mut v)
+    }
+}
+
+/// Nobody to talk to yet.
+priv fn draw_no_hermes(s: State, w: f32, mut v: ui.View<Msg>) {
+    let coming = false
+    for l in s.links { if l.on && l.state != "absent" { coming = true } }
+    v.col("none", ui.Box { w: .Fixed { pt: w }, gap: 4.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 56.0 } }) { mut v =>
+        v.text("t", if coming { "Looking for Hermes" } else { "Hermes Agent is not on this Mac" }, text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+        v.text_box("s", "Hermes is an open agent that works on your own computer. With it you can hand over a window, drop a file or say what you need from right here.", .Fixed { pt: 460.0 }, .Hug, text_st(ink_2(), font(12.0), mut v))
+        v.spacer("g", .Fill, .Fixed { pt: 8.0 })
+        if !coming { pill("get", "", "Get Hermes Agent", .Red, Msg.GetHermes, mut v) }
+    }
+}

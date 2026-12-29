@@ -7,7 +7,7 @@ const PANEL_W: f32 = 640.0
 const CARD_W: f32 = 480.0
 /// Height of a page below the notch. The same for all, so changing pages never moves the edge.
 const PAGE_H: f32 = 148.0
-const SETTINGS_H: f32 = 206.0
+const SETTINGS_H: f32 = 218.0
 const PICK_H: f32 = 198.0
 const ONBOARD_H: f32 = 192.0
 /// Room for the peek line and for the level line under the notch.
@@ -16,24 +16,25 @@ const LEVEL_H: f32 = 19.0
 const R_PANEL: f32 = 26.0
 /// How far the panel's top corners flow out along the screen edge.
 const FLARE: f32 = 14.0
-/// The section of the settings that tells about the app.
-const ABOUT: u64 = 5
 
 pub const APP_VERSION: str = "0.5.0"
 
-pub fn body_h(_s: State) -> f32 { PAGE_H }
+pub fn body_h(s: State) -> f32 { match s.page { .Talk => TALK_H, .Pulse => pulse_h(s), _ => PAGE_H } }
 
 /// What the closed notch shows beside itself, most urgent first. Over a full-screen app it keeps
 /// to what can't wait.
 @derive(Copy, Eq, std.Show)
-pub enum Wing { None, Level, Flash, Soon, Focus, Flat, Pulse, Music, Held }
+pub enum Wing { None, Level, Flash, Ask, Arrest, Soon, Focus, Flat, Note, Pulse, Music, Held }
 
 pub fn wing(s: State) -> Wing {
     if showing_level(s) { .Level }
     else if flashing(s) { .Flash }
+    else if s.settings.agents && first_question(s) is .Some { .Ask }
+    else if arrested(s) { .Arrest }
     else if soon(s) is .Some { .Soon }
     else if focus_left(s) > 0 { .Focus }
     else if flatlined(s) > 0 { .Flat }
+    else if unread(s) > 0 { .Note }
     else if s.full { .None }
     else if beating(s) > 0 { .Pulse }
     else if s.settings.music && s.track.playing && !s.track.title.is_empty() { .Music }
@@ -49,7 +50,8 @@ priv fn wing_w(k: Wing) -> f32 {
         .Flash => 50.0
         .Soon => 58.0
         .Focus => 54.0
-        .Flat | .Pulse => 52.0
+        .Arrest | .Flat | .Pulse => 52.0
+        .Ask | .Note => 44.0
         .Music => 38.0
         .Held => 50.0
     }
@@ -63,15 +65,15 @@ pub fn shape_size(s: State) -> ui.Size {
             let k = wing(s)
             let w = g.notch_w + 2.0 * wing_w(k)
             if k is .Level { ui.Size { w, h: g.notch_h + LEVEL_H } }
-            else if peeking(s) { ui.Size { w: std.num.max(w, g.notch_w + 116.0), h: g.notch_h + PEEK_H } }
+            else if peeking(s) { ui.Size { w: std.num.max(w, g.notch_w + (if s.peek_wide { 330.0 } else { 116.0 })), h: g.notch_h + PEEK_H } }
             else {
-                // The mouth opens as the lid comes down.
-                let open = s.lid.lean() * (if s.settings.tilt { 1.0 } else { 0.0 })
+                // The mouth opens as the lid comes down, and for a window that is brought to it.
+                let open = mouth_k(s)
                 ui.Size { w: std.num.max(w, g.notch_w + 84.0 * open), h: g.notch_h + 18.0 * open }
             }
         }
         .Shooting | .Swallowing | .Spitting => ui.Size { w: g.notch_w + 84.0, h: g.notch_h + 18.0 }
-        .Open => ui.Size { w: PANEL_W, h: g.notch_h + PAGE_H }
+        .Open => ui.Size { w: PANEL_W, h: g.notch_h + body_h(s) }
         .Settings => ui.Size { w: PANEL_W, h: g.notch_h + SETTINGS_H }
         .Onboarding => ui.Size { w: CARD_W, h: g.notch_h + ONBOARD_H }
         .Picking | .PickingApp | .PickingTask => ui.Size { w: card_w(s.phase), h: g.notch_h + PICK_H }
@@ -79,11 +81,14 @@ pub fn shape_size(s: State) -> ui.Size {
     }
 }
 
+/// How far the mouth stands open while nothing is falling yet.
+priv fn mouth_k(s: State) -> f32 { if s.near { 1.0 } else if s.settings.tilt { s.lid.lean() } else { 0.0 } }
+
 /// Three answers in a row need the width of the panel, apps do not.
 priv fn card_w(p: Phase) -> f32 { if p is .Picking | .PickingTask { PANEL_W } else { CARD_W } }
 
 /// Size of the transparent window every shape fits in, with room for the bounce.
-pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 2.0 * FLARE + 24.0, h: g.notch_h + PICK_H + 20.0 } }
+pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 2.0 * FLARE + 24.0, h: g.notch_h + SETTINGS_H + 20.0 } }
 
 // ---------------------------------------------------------------- root
 
@@ -97,7 +102,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     let wings = v.spring("k_wings", if rest { 1.0 } else { 0.0 }, motion.SETTLE)
     let panel = v.spring("k_panel", if is_panel(s.phase) { 1.0 } else { 0.0 }, motion.SETTLE)
     let card = v.spring("k_card", if is_card(s.phase) { 1.0 } else { 0.0 }, motion.SETTLE)
-    let mouth = if s.phase is .Shooting | .Swallowing | .Spitting { 1.0 } else if rest && s.settings.tilt { s.lid.lean() } else { 0.0 }
+    let mouth = if s.phase is .Shooting | .Swallowing | .Spitting { 1.0 } else if rest { mouth_k(s) } else { 0.0 }
     let lip = v.spring("k_lip", mouth, motion.REFLOW)
     let shape = v.style(ui.Style { bg: .Some(black()), radii: .Some(ui.CornerRadii.new(0.0, 0.0, round, round)), clip_children: true })
     v.stack("root", ui.Box {}) { mut v =>
@@ -170,7 +175,10 @@ priv fn draw_left(s: State, kind: Wing, mut v: ui.View<Msg>) {
     match kind {
         .Level => symbol("i", level_icon(s.level), 14.0, ink(), mut v)
         .Flash => if s.flash_icon == "drop" { gauge("g", 17.0, s.power.pct.to_f32() / 100.0, mut v) } else { symbol("i", s.flash_icon, 14.0, ink(), mut v) }
-        .Soon => symbol("i", "calendar", 14.0, ink(), mut v)
+        .Arrest => app_icon("a", s.patient.path, 20.0, mut v)
+        .Ask => draw_asker(s, mut v)
+        .Note => app_icon("a", hermes_path(s), 20.0, mut v)
+        .Soon => draw_heart(s, 21.0, mut v)
         .Focus => gauge("g", 17.0, focus_left(s).to_f32() / (s.focus_min * 60).to_f32(), mut v)
         .Flat | .Pulse => draw_who(s, kind is .Flat, mut v)
         .Music => draw_cover(s, 21.0, 5.0, mut v)
@@ -191,6 +199,17 @@ priv fn draw_right(s: State, kind: Wing, side: f32, mut v: ui.View<Msg>) {
             let left = if soon(s) is .Some(i) { s.day.plans[i].start - s.now.secs } else { 0 }
             v.text("n", if left <= 0 { "now" } else { "${(left + 59) / 60} min" }, cap_st(ink(), font(12.0, ui.FACE_SEMIBOLD), mut v))
         }
+        .Arrest => draw_monitor(s, side - 14.0, s.geo.notch_h, SWEEP_WING, 1.6, mut v)
+        .Ask => {
+            // The drop runs dry with the time the agent still waits.
+            let until = if first_question(s) is .Some(id) { question_of(s, id).until } else { 0 }
+            let level = if until == 0 { 1.0 } else { ui.clamp01((until - s.ms).to_f32() / 90_000.0) }
+            v.stack("q", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 22.0 } }) { mut v =>
+                gauge("d", 22.0, level, mut v)
+                v.row("m", ui.Box { w: .Fixed { pt: 17.6 }, h: .Fixed { pt: 22.0 }, align: .End, justify: .Center, pad: ui.Insets { bottom: 3.2 } }) { mut v => v.text("t", "?", cap_st(ink(), number(11.5), mut v)) }
+            }
+        }
+        .Note => symbol("i", "text.bubble.fill", 14.0, ink(), mut v)
         .Focus => v.text("n", mmss(focus_left(s)), num)
         .Flat => v.canvas_static("f", ui.Size { w: side, h: s.geo.notch_h }) { mut c => paint_done(mut c, side, s.geo.notch_h, s.ms - s.done_from) }
         .Pulse => {
@@ -216,6 +235,12 @@ priv fn draw_who(s: State, flat: bool, mut v: ui.View<Msg>) {
     app_icon("a", s.lives[list[0]].path, 20.0, mut v)
 }
 
+/// Whoever has the question, by the app it lives in.
+priv fn draw_asker(s: State, mut v: ui.View<Msg>) {
+    let path = if first_question(s) is .Some(id) { if life_of(s, id) is .Some(i) { s.lives[i].path.clone() } else { hermes_path(s) } } else { "" }
+    if path.is_empty() { symbol("t", "terminal", 15.0, ink(), mut v) } else { app_icon("a", path, 20.0, mut v) }
+}
+
 /// The window that comes back first, or the first one when none has a time.
 priv fn next_item(s: State) -> u64 {
     let due = next_due(s)
@@ -235,7 +260,8 @@ priv fn draw_peek(s: State, w: f32, mut v: ui.View<Msg>) {
     let head = font(12.0, ui.FACE_SEMIBOLD)
     let quiet = font(12.0)
     v.row("peek", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.geo.notch_h + PEEK_H - 7.0 }, gap: 6.0, align: .End, justify: .Center }) { mut v =>
-        if !s.peek_icon.is_empty() { symbol("i", s.peek_icon, 14.0, ink(), mut v) }
+        if !s.peek_path.is_empty() { app_icon("a", s.peek_path, 17.0, mut v) }
+        else if !s.peek_icon.is_empty() { symbol("i", s.peek_icon, 14.0, ink(), mut v) }
         let first = fit(s.peek_text, head, room, mut v)
         let used = v.measure_text(first, head) + 6.0
         v.text("a", first, text_st(ink(), head, mut v))
@@ -250,23 +276,28 @@ const TAB_X: f32 = 14.0
 /// Four tabs have to share the room that three had.
 priv fn tab_w(s: State) -> f32 { if pages(s).len() > 3 { 52.0 } else { 58.0 } }
 
-/// Where page `p` stands among the tabs. The vampires have none.
-priv fn page_ix(s: State, p: Page) -> Option<u64> { pages(s).find_index { q => q == p } }
+/// Where page `p` stands among the tabs. The vampires have none, and a conversation belongs to its list.
+priv fn page_ix(s: State, p: Page) -> Option<u64> {
+    let own = if p is .Talk { Page.Pulse } else { p }
+    pages(s).find_index { q => q == own }
+}
 
 priv fn draw_panel(s: State, p: Phase, w: f32, k: f32, mut v: ui.View<Msg>) {
     let settings = p is .Settings
-    let at: u64 = if settings { 5 } else { match s.page { .Now => 0, .Pool => 1, .Shelf => 2, .Pulse => 3, .Vampires => 4 } }
-    let ks: [f32; 6] = [
+    let at: u64 = if settings { 7 } else { match s.page { .Now => 0, .Pool => 1, .Shelf => 2, .Pulse => 3, .Vampires => 4, .Arrest => 5, .Talk => 6 } }
+    let ks: [f32; 8] = [
         v.spring("p0", if at == 0 { 1.0 } else { 0.0 }, motion.SETTLE),
         v.spring("p1", if at == 1 { 1.0 } else { 0.0 }, motion.SETTLE),
         v.spring("p2", if at == 2 { 1.0 } else { 0.0 }, motion.SETTLE),
         v.spring("p3", if at == 3 { 1.0 } else { 0.0 }, motion.SETTLE),
         v.spring("p4", if at == 4 { 1.0 } else { 0.0 }, motion.SETTLE),
         v.spring("p5", if at == 5 { 1.0 } else { 0.0 }, motion.SETTLE),
+        v.spring("p6", if at == 6 { 1.0 } else { 0.0 }, motion.SETTLE),
+        v.spring("p7", if at == 7 { 1.0 } else { 0.0 }, motion.SETTLE),
     ]
     let whole = grown(w, PANEL_W, k, mut v)
     let turn = v.style(ui.Style { opacity: ks[at] })
-    let size = ui.Box { w: .Fixed { pt: PANEL_W }, h: .Fixed { pt: s.geo.notch_h + (if settings { SETTINGS_H } else { PAGE_H }) } }
+    let size = ui.Box { w: .Fixed { pt: PANEL_W }, h: .Fixed { pt: s.geo.notch_h + (if settings { SETTINGS_H } else { body_h(s) }) } }
     v.stack("panel", ui.Box { w: size.w, h: size.h, style: whole }) { mut v =>
         v.stack_at("page", at, ui.Box { w: size.w, h: size.h, style: turn }) { mut v =>
             if settings { draw_settings(s, PANEL_W, mut v) }
@@ -277,6 +308,8 @@ priv fn draw_panel(s: State, p: Phase, w: f32, k: f32, mut v: ui.View<Msg>) {
                     .Shelf => draw_shelf(s, PANEL_W, mut v)
                     .Pulse => draw_pulse(s, PANEL_W, mut v)
                     .Vampires => draw_vampires(s, PANEL_W, mut v)
+                    .Arrest => draw_arrest(s, PANEL_W, mut v)
+                    .Talk => draw_talk(s, PANEL_W, mut v)
                 }
             }
         }
@@ -307,7 +340,10 @@ priv fn draw_header(s: State, settings: bool, mut v: ui.View<Msg>) {
             v.canvas_static("ll", ui.Size { w: 104.0, h: 12.0 }) { mut c => paint_vein(mut c, 8.0, 100.0, 6.0, level, 0.0, 0.0, 5.0) }
         } else {
             let awake = if s.awake { "Staying awake" } else { "Keep awake" }
-            let k0 = tip_k("mirror", mut v)
+            // The first place belongs to the page: the mirror, or a line to a new agent.
+            let writes = s.page is .Pulse | .Talk && !settings && !homes(s).is_empty()
+            let first = if writes { "pencil" } else { "mirror" }
+            let k0 = tip_k(first, mut v)
             let k1 = tip_k("awake", mut v)
             let k2 = tip_k("gear", mut v)
             v.stack("say", ui.Box { w: .Fixed { pt: TIP_W }, h: .Fixed { pt: nh } }) { mut v =>
@@ -315,11 +351,12 @@ priv fn draw_header(s: State, settings: bool, mut v: ui.View<Msg>) {
                 if quiet > 0.02 {
                     v.row("power", ui.Box { w: .Fixed { pt: TIP_W }, h: .Fixed { pt: nh }, align: .Center, justify: .End, pad: ui.Insets { right: 2.0 }, style: v.style(ui.Style { opacity: quiet }) }) { mut v => battery(s, settings, mut v) }
                 }
-                tip("t0", "Mirror", k0, nh, mut v)
+                tip("t0", if writes { "New task" } else { "Mirror" }, k0, nh, mut v)
                 tip("t1", awake, k1, nh, mut v)
                 tip("t2", "Settings", k2, nh, mut v)
             }
-            dot_button("mirror", "web.camera.fill", "Mirror", 26.0, 14.0, s.side is .Mirror && s.page is .Now && !settings, Msg.Beside { side: if s.side is .Mirror { .Agenda } else { .Mirror } }, mut v)
+            if writes { dot_button("pencil", "square.and.pencil", "New task for Hermes", 26.0, 13.5, s.page is .Talk && composing(s), Msg.Compose, mut v) }
+            else { dot_button("mirror", "web.camera.fill", "Mirror", 26.0, 14.0, s.side is .Mirror && s.page is .Now && !settings, Msg.Beside { side: if s.side is .Mirror { .Agenda } else { .Mirror } }, mut v) }
             dot_button("awake", "cup.and.saucer.fill", awake, 26.0, 14.0, s.awake, Msg.Awake, mut v)
             dot_button("gear", "gearshape.fill", if s.news.waits() { "Settings, with a new version" } else { "Settings" }, 26.0, 13.0, settings || s.news.waits(), Msg.Settings, mut v)
         }
@@ -357,7 +394,7 @@ priv fn tip(key: str, label: str, k: f32, h: f32, mut v: ui.View<Msg>) {
 }
 
 priv fn tab(key: str, label: str, p: Page, w: f32, s: State, settings: bool, mut v: ui.View<Msg>) {
-    let on = s.page == p && !settings
+    let on = page_ix(s, s.page) == page_ix(s, p) && !settings
     let st = v.style(ui.Style { color: .Some(if on { ink() } else { ink_2() }), hover_color: .Some(ink()), font: font(12.0, ui.FACE_SEMIBOLD), text_trim: ui.TextTrim.Cap, inherit_hover: true })
     v.row(key, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: s.geo.notch_h }, align: .Center, justify: .Center, pad: ui.Insets { top: 3.0 } }) { mut v =>
         v.on_click(Msg.Turn { page: p })
@@ -368,14 +405,19 @@ priv fn tab(key: str, label: str, p: Page, w: f32, s: State, settings: bool, mut
 // ---------------------------------------------------------------- settings
 
 const SIDE_W: f32 = 116.0
-/// Sections of the settings, and which one holds the tricks.
-pub const SECTIONS: u64 = 6
-pub const TRICKS: u64 = 2
+/// Sections of the settings, and the places of those that are named elsewhere.
+pub const SECTIONS: u64 = 7
+pub const AGENTS: u64 = 2
+pub const TRICKS: u64 = 3
+const KEYS: u64 = 4
+const IGNORED: u64 = 5
+/// The section that tells about the app.
+const ABOUT: u64 = 6
 
 priv fn section(ix: u64, label: str, on: bool, mut v: ui.View<Msg>) {
     let box_st = v.style(ui.Style { bg: .Some(if on { surf(0.13) } else { ui.Color.clear() }), hover_bg: .Some(surf(if on { 0.13 } else { 0.08 })), radius: 8.0, squircle: true })
     let ink_st = v.style(ui.Style { color: .Some(if on { ink() } else { ink_2() }), hover_color: .Some(ink()), font: font(12.0, ui.FACE_MEDIUM), text_trim: ui.TextTrim.Cap, inherit_hover: true })
-    v.row_at("sec", ix, ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fixed { pt: 28.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: box_st }) { mut v =>
+    v.row_at("sec", ix, ui.Box { w: .Fixed { pt: SIDE_W }, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: box_st }) { mut v =>
         v.on_click(Msg.SetTab { n: ix })
         v.text("l", label, ink_st)
     }
@@ -406,12 +448,13 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
     let col = w - SIDE_W - 14.0 - 18.0 - 18.0
     let p = s.settings
     v.row("settings", ui.Box { w: .Fixed { pt: w }, gap: 18.0, align: .Start, pad: ui.Insets { left: 14.0, right: 18.0, top: s.geo.notch_h + 12.0 } }) { mut v =>
-        v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, gap: 3.0 }) { mut v =>
+        v.col("side", ui.Box { w: .Fixed { pt: SIDE_W }, gap: 2.0 }) { mut v =>
             section(0, "General", s.stab == 0, mut v)
             section(1, "Features", s.stab == 1, mut v)
+            section(AGENTS, "Agents", s.stab == AGENTS, mut v)
             section(TRICKS, "Tricks", s.stab == TRICKS, mut v)
-            section(3, "Shortcuts", s.stab == 3, mut v)
-            section(4, "Ignored", s.stab == 4, mut v)
+            section(KEYS, "Shortcuts", s.stab == KEYS, mut v)
+            section(IGNORED, "Ignored", s.stab == IGNORED, mut v)
             section(ABOUT, "About", s.stab == ABOUT, mut v)
         }
         v.col("main", ui.Box { w: .Fixed { pt: col }, gap: 0.0 }) { mut v =>
@@ -442,22 +485,79 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
                 let there = s.lid.angle >= 0.0
                 let how = if !there { "This Mac has no sensor in its hinge." } else { "Dip the lid and every window drains. It stands at ${s.lid.angle.to_i64()}°." }
                 pref("tilt", "Tilt to pour", how, p.tilt, col, Msg.Flip { which: 11 }, mut v)
-                pref("agents", "Agents have a pulse", "Claude Code, Codex, OpenCode and others, in any terminal.", p.agents, col, Msg.Flip { which: 9 }, mut v)
-                pref("tone", "Flatline tone", "One long beep when an agent stops while you are elsewhere.", p.flat_sound, col, Msg.Flip { which: 10 }, mut v)
+                pref("shock", "Shocks", "An app that hangs shows a flat line. A shock quits it and opens it again.", p.shock, col, Msg.Flip { which: 14 }, mut v)
+                pref("feed", "Feed it by hand", "Drag a window onto the notch and let go.", p.feed, col, Msg.Flip { which: 15 }, mut v)
                 pref("bleed", "Nosebleed", "The notch bleeds while this Mac runs hot. Switch it on to see a drop.", p.bleed, col, Msg.Flip { which: 12 }, mut v)
-            } else if s.stab == 3 {
+            } else if s.stab == AGENTS {
+                draw_agent_prefs(s, col, mut v)
+            } else if s.stab == KEYS {
                 shortcut("one", "Swallow the window in front", hotkey_name(p.hotkey), col, mut v)
                 shortcut("all", "Swallow every window", "⇧${hotkey_name(p.hotkey)}", col, mut v)
+                if p.talk && p.agents { shortcut("talk", "Write to an agent, hold it to speak", TALK_KEY, col, mut v) }
                 shortcut("esc", "Give the window straight back", "esc", col, mut v)
                 v.row("next", ui.Box { w: .Fixed { pt: col }, pad: ui.Insets { left: 8.0, top: 10.0 } }) { mut v =>
                     pill("n", "", "Use another shortcut", .Quiet, Msg.CycleHotkey, mut v)
                 }
-            } else if s.stab == 4 {
+            } else if s.stab == IGNORED {
                 draw_ignored(s, col, mut v)
             } else {
                 draw_about(s, col, mut v)
             }
         }
+    }
+}
+
+/// The key that opens a line to an agent; the bridge registers it.
+pub const TALK_KEY: str = "⌃⌥J"
+
+/// Agents: their pulse, the machines Hermes runs on, and what Hermes may do here.
+priv fn draw_agent_prefs(s: State, w: f32, mut v: ui.View<Msg>) {
+    let p = s.settings
+    pref("agents", "Agents have a pulse", "Claude Code, Codex, OpenCode, Hermes and others show what they do.", p.agents, w, Msg.Flip { which: 9 }, mut v)
+    if !p.agents { return }
+    pref("tone", "Flatline tone, when one stops or asks", "", p.flat_sound, w, Msg.Flip { which: 10 }, mut v)
+    let half = (w - 8.0) / 2.0
+    v.row("links", ui.Box { w: .Fixed { pt: w }, gap: 8.0 }) { mut v =>
+        let shown: u64 = 0
+        for i in 0..s.links.len() {
+            if shown >= 2 { break }
+            let l = s.links[i]
+            shown += 1
+            if l.far { v.col_at("ln", i, ui.Box { w: .Hug }) { mut v => pref("far", "Hermes on ${short(l.label, 14)}", link_text(l), l.on, half, Msg.Far { n: i }, mut v) } }
+            else {
+                v.col_at("ln", i, ui.Box { w: .Fixed { pt: half }, h: .Fixed { pt: 40.0 }, gap: 1.0, justify: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                    v.text("t", "Hermes on this Mac", text_st(ink(), font(12.5, ui.FACE_MEDIUM), mut v))
+                    v.text("s", link_text(l), text_st(ink_2(), font(11.0), mut v))
+                }
+            }
+        }
+    }
+    let plugged = false
+    let ready = false
+    for l in s.links { if l.plugin { plugged = true }; if l.state == "ready" { ready = true } }
+    if plugged {
+        pref("notes", "Hermes may leave notes and ask here", "", p.notes, w, Msg.Flip { which: 17 }, mut v)
+        pref("hands", "Hermes may put windows away", "", p.hands, w, Msg.Flip { which: 18 }, mut v)
+    } else if ready {
+        let just = s.ms - s.talk.copied < 1_600
+        v.row("plug", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 8.0 } }) { mut v =>
+            v.col("c", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                v.text("t", "Let Hermes use the notch", text_st(ink(), font(12.5, ui.FACE_MEDIUM), mut v))
+                v.text("s", "One line in a terminal adds the plugin to Hermes.", text_st(ink_2(), font(11.0), mut v))
+            }
+            pill("copy", if just { "checkmark" } else { "" }, if just { "Copied" } else { "Copy the line" }, .Quiet, Msg.CopyPlugin, mut v)
+        }
+    }
+}
+
+/// How the connection to a machine is doing.
+pub fn link_text(l: Link) -> str {
+    if !l.on { return if l.far { "Not connected" } else { "Not found" } }
+    match l.state {
+        "ready" => "Connected"
+        "connecting" => "Connecting"
+        "absent" => "Not found"
+        _ => if l.why == "unreachable" { "Out of reach, trying again" } else if l.why == "old" { "Its Hermes is too old" } else { "Trying again" }
     }
 }
 
@@ -526,8 +626,10 @@ priv fn draw_card(s: State, p: Phase, w: f32, k: f32, mut v: ui.View<Msg>) {
 priv fn draw_question(s: State, question: str, back: str, w: f32, mut v: ui.View<Msg>) {
     v.row("head", ui.Box { w: .Fixed { pt: w - 40.0 }, h: .Fixed { pt: 26.0 }, gap: 9.0, align: .Center }) { mut v =>
         if !s.picking_ignore { app_icon("app", s.cur.win.path, 22.0, mut v) }
-        line("q", question, w - 180.0, ink(), font(14.5, ui.FACE_SEMIBOLD), mut v)
+        let gift = s.phase is .Picking && !homes(s).is_empty()
+        line("q", question, w - (if gift { 330.0 } else { 180.0 }), ink(), font(14.5, ui.FACE_SEMIBOLD), mut v)
         v.space()
+        if gift { pill("hand", "", "Give it to Hermes  ${TALK_KEY}", .Red, Msg.Hand, mut v) }
         pill("back", "", back, .Ghost, Msg.Cancel, mut v)
     }
 }

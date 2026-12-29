@@ -1,6 +1,7 @@
 // Who is alive in the terminals. Once a second this looks at when each terminal was last written to
 // and last typed into; now and then at which program runs in front of it. What that means is decided
-// in pulse.blood. Nothing is read from the terminals themselves.
+// in pulse.blood. Nothing is read from the terminals themselves; herdr.m, steps.m and hermes.m add what
+// Herdr Core, the agents' own journals and Hermes know.
 
 #import "nt.h"
 #import <ApplicationServices/ApplicationServices.h>
@@ -10,8 +11,8 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 
-/// Seconds between two looks at the process table, and at what `hc` has to say.
-static const unsigned SCAN_EVERY = 3, HC_EVERY = 3, HC_IDLE_EVERY = 15;
+/// Seconds between two looks at the process table.
+static const unsigned SCAN_EVERY = 3;
 /// An app counts as busy above this share of one core.
 static const double BUSY = 0.18;
 /// Looks without news after which Blood is left in peace.
@@ -21,6 +22,7 @@ static const unsigned QUIET_LOOKS = 12;
 @interface NTSpot : NSObject
 @property (nonatomic, copy) NSString *ident, *name, *cwd, *path, *says;
 @property (nonatomic, assign) pid_t pid;          // of the app its window belongs to
+@property (nonatomic, assign) pid_t own;          // of the program in it
 @property (nonatomic, assign) long long wrote, read, born;
 @property (nonatomic, copy) NSArray<NSNumber *> *group;   // processes of an app
 @property (nonatomic, assign) uint64_t spent;             // their processor time at the last look
@@ -32,7 +34,6 @@ static BOOL g_on;
 static NSSet<NSString *> *g_agents, *g_screens, *g_agent_apps, *g_shells, *g_watched;
 static NSMutableDictionary<NSString *, NTSpot *> *g_spots;
 static NSMutableDictionary<NSNumber *, NSMutableArray<NSString *> *> *g_tabs;   // app -> its terminals
-static NSArray<NSDictionary *> *g_sessions;       // from hc
 static NSMutableDictionary<NSNumber *, NSArray *> *g_names;   // process -> its start, its name
 static dispatch_source_t g_timer;
 static unsigned g_look, g_quiet;
@@ -208,7 +209,8 @@ static void fill(NTSpot *s, NSArray *front, NSRunningApplication *app) {
     BOOL shell = [g_shells containsObject:name];
     s.name = shell ? @"" : name;
     s.born = [front[2] longLongValue];
-    s.cwd = folder([front[0] intValue]);
+    s.own = [front[0] intValue];
+    s.cwd = folder(s.own);
     s.pid = app.processIdentifier > 0 ? app.processIdentifier : 0;
     s.path = app.bundleURL.path ?: @"";
     // A command is over when the prompt returns. Agents and far-away screens only fall silent.
@@ -297,60 +299,6 @@ static void look_at_app(NTSpot *s, double seconds) {
         && CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) < 1.5) s.read = ms;
 }
 
-// ---------------------------------------------------------------- hc
-
-/// Herdr Core keeps agents running on this and on other machines, and knows what each is doing.
-static NSString *hc_path(void) {
-    static NSString *path;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        for (NSString *p in @[ @"~/.local/bin/herdr-core", @"/opt/homebrew/bin/herdr-core", @"/usr/local/bin/herdr-core", @"/opt/homebrew/bin/hc" ])
-            if (!path && [NSFileManager.defaultManager isExecutableFileAtPath:p.stringByExpandingTildeInPath]) path = p.stringByExpandingTildeInPath;
-    });
-    return path;
-}
-
-static void take_sessions(NSData *data) {
-    NSDictionary *all = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    NSMutableArray *found = [NSMutableArray array];
-    long long ms = ms_now();
-    NSArray *list = [all isKindOfClass:NSDictionary.class] && [all[@"terminals"] isKindOfClass:NSArray.class] ? all[@"terminals"] : @[];
-    for (NSDictionary *t in list) {
-        if (![t isKindOfClass:NSDictionary.class] || ![t[@"state"] isEqual:@"live"] || ![t[@"status"] isKindOfClass:NSString.class]) continue;
-        NSString *address = [t[@"address"] description] ?: @"", *agent = [t[@"agent"] description].lowercaseString ?: @"";
-        if (![g_agents containsObject:agent]) continue;
-        NSRange slash = [address rangeOfString:@"/"];
-        [found addObject:@{ @"id" : [@"hc:" stringByAppendingString:address], @"name" : agent, @"cwd" : [t[@"cwd"] description] ?: @"",
-                            @"machine" : slash.location == NSNotFound ? @"" : [address substringToIndex:slash.location],
-                            @"says" : [t[@"status"] isEqual:@"working"] ? @"working" : @"still", @"wrote" : @(ms) }];
-    }
-    g_sessions = found;
-}
-
-static void ask_hc(void) {
-    static BOOL asking;
-    static unsigned next;
-    if (asking || g_look < next || !hc_path()) return;
-    asking = YES;
-    NSTask *task = [[NSTask alloc] init];
-    task.executableURL = [NSURL fileURLWithPath:hc_path()];
-    task.arguments = @[ @"ls", @"--json" ];
-    NSPipe *out = [NSPipe pipe];
-    task.standardOutput = out;
-    task.standardError = NSFileHandle.fileHandleWithNullDevice;
-    task.standardInput = NSFileHandle.fileHandleWithNullDevice;
-    if (![task launchAndReturnError:nil]) { asking = NO; next = g_look + 300; return; }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSData *data = [out.fileHandleForReading readDataToEndOfFile];
-        [task waitUntilExit];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            asking = NO;
-            take_sessions(data);
-            next = g_look + (g_sessions.count ? HC_EVERY : HC_IDLE_EVERY);
-        });
-    });
-}
-
 // ---------------------------------------------------------------- looking
 
 /// Finds the terminals and apps worth looking at.
@@ -368,12 +316,13 @@ static void scan(void) {
             [g_tabs[@(app.processIdentifier)] addObject:tty];
         }
         if (!agent && ![g_watched containsObject:tty]) continue;
-        if (inner && hc_path()) continue;
+        if (inner && herdr_here()) continue;
         fill(spot(tty), ttys[tty], app);
         [here addObject:tty];
     }
     NSMutableDictionary<NSString *, NSRunningApplication *> *apps = [NSMutableDictionary dictionary];
-    if (g_on) for (NSRunningApplication *app in agent_apps()) apps[[NSString stringWithFormat:@"app:%d", app.processIdentifier]] = app;
+    // The chats of Hermes tell more than how busy its app is.
+    if (g_on) for (NSRunningApplication *app in agent_apps()) if (!hermes_linked() || ![app.bundleIdentifier isEqual:@"com.nousresearch.hermes-bundled"]) apps[[NSString stringWithFormat:@"app:%d", app.processIdentifier]] = app;
     for (NSString *ident in g_watched) if ([ident hasPrefix:@"app:"] && !apps[ident]) apps[ident] = [NSRunningApplication runningApplicationWithProcessIdentifier:[ident substringFromIndex:4].intValue];
     for (NSString *ident in apps) {
         fill_app(spot(ident), apps[ident]);
@@ -383,9 +332,28 @@ static void scan(void) {
     if (g_names.count > 400) [g_names removeAllObjects];
 }
 
-static NSDictionary *describe(NTSpot *s) {
-    return @{ @"id" : s.ident, @"name" : s.name ?: @"", @"cwd" : s.cwd ?: @"", @"path" : s.path ?: @"", @"pid" : @(s.pid), @"machine" : @"",
-              @"wrote" : @(s.wrote), @"read" : @(s.read), @"born" : @(s.born), @"says" : s.says ?: @"", @"here" : s.group || last_typed(s) ? @YES : @NO };
+static NSMutableDictionary *describe(NTSpot *s) {
+    return [@{ @"id" : s.ident, @"name" : s.name ?: @"", @"cwd" : s.cwd ?: @"", @"path" : s.path ?: @"", @"pid" : @(s.pid), @"machine" : @"",
+              @"wrote" : @(s.wrote), @"read" : @(s.read), @"born" : @(s.born), @"says" : s.says ?: @"", @"here" : s.group || last_typed(s) ? @YES : @NO } mutableCopy];
+}
+
+/// Tells Blood how everybody is. `again` when no terminal has been looked at since the last time.
+static void report(BOOL again) {
+    NSMutableArray *all = [NSMutableArray array];
+    for (NSString *ident in [g_spots.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NTSpot *s = g_spots[ident];
+        NSMutableDictionary *v = describe(s);
+        if (!s.group) steps_fill(v, s.own, s.born);
+        [all addObject:v];
+    }
+    if (g_on) { [all addObjectsFromArray:herdr_lives()]; [all addObjectsFromArray:hermes_lives()]; }
+    // Blood hears about it while something moves, and long enough afterwards to notice the silence.
+    NSString *j = json_text(all);
+    BOOL same = [j isEqual:g_last];
+    if (same && again) return;
+    if (same) { if (++g_quiet > QUIET_LOOKS) return; } else g_quiet = 0;
+    g_last = j;
+    push_event([(again ? @"again:" : @"pulse:") stringByAppendingString:j]);
 }
 
 static void look(void) {
@@ -396,18 +364,21 @@ static void look(void) {
     for (NTSpot *s in g_spots.allValues) if (s.group) look_at_app(s, seconds);
     if (g_look++ % SCAN_EVERY == 0 || g_rescan) scan();
     g_rescan = NO;
-    NSMutableArray *all = [NSMutableArray array];
-    for (NSString *ident in [g_spots.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
-        NTSpot *s = g_spots[ident];
-        if (!s.group) look_at(s);
-        [all addObject:describe(s)];
-    }
-    if (g_on) { ask_hc(); if (g_sessions) [all addObjectsFromArray:g_sessions]; }
-    // Blood hears about it while something moves, and long enough afterwards to notice the silence.
-    NSString *j = json_text(all);
-    if ([j isEqual:g_last]) { if (++g_quiet > QUIET_LOOKS) return; } else g_quiet = 0;
-    g_last = j;
-    push_event([@"pulse:" stringByAppendingString:j]);
+    for (NTSpot *s in g_spots.allValues) if (!s.group) look_at(s);
+    if (g_on) { herdr_tick(g_agents); hermes_tick(); }
+    report(NO);
+}
+
+static BOOL g_due;
+
+/// One extra look, so a question does not wait for the next second.
+void pulse_soon(void) {
+    if (g_due || !g_timer) return;
+    g_due = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        g_due = NO;
+        if (g_timer) @autoreleasepool { report(YES); }
+    });
 }
 
 static void keep_looking(void) {
@@ -417,7 +388,7 @@ static void keep_looking(void) {
         dispatch_source_cancel(g_timer);
         g_timer = nil;
         [g_spots removeAllObjects];
-        g_sessions = nil;
+        herdr_stop();
         g_last = nil;
         push_event(@"pulse:[]");
         return;
@@ -440,7 +411,7 @@ void pulse_names(NSString *lists) {
 
 void pulse_run(BOOL on) {
     g_on = on;
-    if (!on) g_sessions = nil;
+    if (!on) herdr_stop();
     keep_looking();
 }
 
@@ -479,23 +450,4 @@ NSDictionary *pulse_behind(pid_t pid) {
         best.pid = pid;
     }
     return describe(best);
-}
-
-void pulse_attach(NSString *address) {
-    // The address ends up in a script, so it may hold nothing but a name.
-    if (!hc_path() || [address rangeOfString:@"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$" options:NSRegularExpressionSearch].location == NSNotFound) return;
-    NSURL *ghostty = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.mitchellh.ghostty"];
-    if (ghostty) {
-        NSTask *open = [[NSTask alloc] init];
-        open.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
-        open.arguments = @[ @"-na", ghostty.path, @"--args", @"-e", hc_path(), @"attach", address ];
-        [open launchAndReturnError:nil];
-        return;
-    }
-    // Every other terminal opens a script that attaches and deletes itself.
-    NSString *script = [NSTemporaryDirectory() stringByAppendingPathComponent:@"bloodynotch-attach.command"];
-    NSString *text = [NSString stringWithFormat:@"#!/bin/sh\nrm -f \"$0\"\nexec '%@' attach '%@'\n", hc_path(), address];
-    if (![text writeToFile:script atomically:YES encoding:NSUTF8StringEncoding error:nil]) return;
-    [NSFileManager.defaultManager setAttributes:@{ NSFilePosixPermissions : @0700 } ofItemAtPath:script error:nil];
-    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:script]];
 }

@@ -12,9 +12,9 @@ Package {
     ffi: Ffi {
         symbols: ["nt_*"]
         macos: Link {
-            c_sources: ["native/bridge.m", "native/media.m", "native/sound.m", "native/day.m", "native/shelf.m", "native/mirror.m", "native/pulse.m", "native/lid.m", "native/drain.m", "native/update.m"]
+            c_sources: ["native/bridge.m", "native/media.m", "native/sound.m", "native/day.m", "native/shelf.m", "native/mirror.m", "native/pulse.m", "native/lid.m", "native/drain.m", "native/update.m", "native/hermes.m", "native/herdr.m", "native/steps.m", "native/field.m", "native/vital.m", "native/hand.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "ApplicationServices", "AudioToolbox", "AVFoundation", "Carbon", "CoreAudio", "CoreServices", "EventKit", "ImageIO", "IOKit", "Metal", "QuartzCore", "QuickLookThumbnailing", "ScreenCaptureKit", "ServiceManagement"]
+            frameworks: ["AppKit", "ApplicationServices", "AudioToolbox", "AVFoundation", "Carbon", "CoreAudio", "CoreServices", "EventKit", "ImageIO", "IOKit", "Metal", "QuartzCore", "QuickLookThumbnailing", "ScreenCaptureKit", "ServiceManagement", "Speech"]
         }
     }
 }

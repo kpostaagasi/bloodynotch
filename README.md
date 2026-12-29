@@ -11,6 +11,7 @@
 ![macOS 15 or later](https://img.shields.io/badge/macOS-15%2B-black?style=flat-square&logo=apple)
 [![Written in Blood](https://img.shields.io/badge/written_in-Blood-7a0e22?style=flat-square)](https://github.com/anomalyco/blood)
 [![MIT license](https://img.shields.io/github/license/kpostaagasi/bloodynotch?style=flat-square&color=555)](LICENSE)
+[![BloodPkg](https://bloodpkg.org/badge/kpostaagasi/bloodynotch.svg)](https://bloodpkg.org/pkg/kpostaagasi/bloodynotch/)
 
 <img src="docs/tilt.webp" width="860" alt="The lid of a MacBook dips from 110 to 88 degrees. Six windows turn to blood one after another and run into the notch. The lid rises and they climb out again."><br>
 <sub>The screen is recorded from the app, the MacBook around it is drawn.</sub>

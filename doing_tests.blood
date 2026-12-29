@@ -36,7 +36,7 @@ test "the sentence that matters is the question at the end, or how it begins" {
 test "a permission of Claude Code is read off its screen" {
     let a = question_on("Bash command\nnpm run build\nBuild the project\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don't ask again for npm run build commands in /Users/me/site\n3. No, and tell Claude what to do differently (esc)")
     assert a.kind == "keys" && a.here() && !a.free()
-    assert a.text == "Do you want to proceed?" && a.more == "Bash command\nnpm run build\nBuild the project"
+    assert a.text == "Do you want to proceed?" && a.more == "npm run build\nBuild the project"
     assert a.choices.len() == 3 && a.choices[0] == "Yes" && a.choices[2] == "No, and tell Claude what to do differently"
 }
 
@@ -44,6 +44,53 @@ test "a permission of Codex is read off its screen" {
     let a = question_on("Would you like to run the following command?\nReason: it needs the network\n$ curl example.com\n› 1. Yes, proceed (y)\n2. Yes, and don't ask again for commands that start with `curl` (p)\n3. No, and tell Codex what to do differently (esc)\nPress enter to confirm or esc to cancel")
     assert a.text == "Would you like to run the following command?" && a.more == "Reason: it needs the network\n$ curl example.com"
     assert a.choices.len() == 3 && a.choices[0] == "Yes, proceed"
+}
+
+// The next screens are real ones, as the bridge passes them on: Claude Code 2.1.358 and OpenCode 2.6.7.
+
+test "a permission begins below the line across the screen" {
+    let a = question_on("❯ Run exactly this: mkdir demo && touch demo/a.txt\n● Bash(mkdir demo && touch demo/a.txt)\n⎿  Waiting…\n⎯⎯⎯\nBash command\nCreate demo and touch a.txt inside it\nmkdir demo && touch demo/a.txt\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don't ask again for mkdir demo * and touch demo/a.txt commands in /home/me/site\n3. Yes, and switch to auto mode · auto mode handles these prompts for you\n4. No\ntab to amend · ctrl+x r to report unwanted prompt · esc to cancel")
+    assert a.here() && a.text == "Do you want to proceed?"
+    assert a.more == "Create demo and touch a.txt inside it\nmkdir demo && touch demo/a.txt"
+    assert a.choices.len() == 4 && a.choices[3] == "No" && a.keys[3] == "4"
+    let seen = a.seen(3)
+    assert seen.len() == 4 && seen[1] == "mkdir demo && touch demo/a.txt" && seen[3] == "4. No"
+}
+
+test "a question of Claude Code is answered with its number, unless several may be right" {
+    let a = question_on("⎯⎯⎯\nAsk  Fruit  Toppings  Submit\nWhich fruit?\n❯ 1. Apple\nApple\n2. Banana\nBanana\n3. Type something else\n↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel")
+    assert a.here() && a.text == "Which fruit?" && a.more.is_empty()
+    assert a.choices.len() == 2 && a.choices[1] == "Banana" && a.keys[1] == "2"
+    let b = question_on("⎯⎯⎯\nAsk  Fruit ✔  Toppings  Submit\nWhich toppings?\n❯ 1. [ ] Nuts\nNuts\n2. [✔] Honey\nHoney\n3. [ ] Cream\nCream\n4. [ ] Type something else\nNext\n↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel")
+    assert b.open() && !b.here() && b.text == "Which toppings?" && b.choices.len() == 3 && b.choices[1] == "Honey"
+    let c = question_on("⎯⎯⎯\nAsk  Fruit ✔  Toppings ✔  Submit\nFruit:  Banana\nToppings:  Nuts\n❯ 1. Submit answers\n2. Cancel\n↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel")
+    assert c.here() && c.text.is_empty() && c.choices[0] == "Submit answers" && c.short() == "Fruit: Banana Toppings: Nuts"
+    let d = question_on("⎯⎯⎯\nAsk · Fruit\nWhich fruit?\n❯ 1. Apple\nPick Apple\n2. Banana\nPick Banana\n3. Type something else")
+    assert d.short() == "Which fruit?" && d.more.is_empty() && d.choices.len() == 2
+}
+
+test "OpenCode has its answers side by side" {
+    let a = question_on("Create demo with a.txt\nRun exactly this: mkdir demo && touch demo/a.txt\n+ 1 thought\nmkdir demo && touch demo/a.txt\nPress ctrl+b to move running work to the background\n△ Permission required\n$ mkdir demo && touch demo/a.txt\nAllow once  Always allow  Reject  ctrl+f fullscreen  ⇆ select  enter confirm\n~/site")
+    assert a.here() && a.more == "$ mkdir demo && touch demo/a.txt"
+    assert a.choices.len() == 2 && a.keys[0] == "enter" && a.keys[1] == "esc"
+    let seen = a.seen(0)
+    assert seen[0] == "$ mkdir demo && touch demo/a.txt" && seen[2] == "Allow once"
+}
+
+test "an agent that gave up says why" {
+    assert trouble_on("⎯⎯⎯\n❯\n⎯⎯⎯\n⚠ Usage limit reached · limit resets 1pm\nContinuing automatically at 1pm · esc to cancel\n⏸ manual mode on · ? for shortcuts") == "Usage limit reached · limit resets 1pm"
+    assert trouble_on("❯") == "It stopped with an error"
+}
+
+test "where nothing shows what a permission is about, that is said" {
+    let a = question_on("one\ntwo\nthree\nfour\nfive\nDo you want to proceed?\n❯ 1. Yes\n2. No")
+    assert a.more == "…\nthree\nfour\nfive" && a.seen(0).len() == 5
+}
+
+test "a long command is folded, not cut" {
+    let ls = folded("npm run build && rm -rf dist\nö".repeat(1), 14)
+    assert ls.len() == 3 && ls[0] == "npm run build" && ls[1] == "&& rm -rf dist" && ls[2] == "ö"
+    assert folded("aaaaaaaaaa", 4).len() == 3 && folded("", 4).is_empty()
 }
 
 test "numbers in a text are no answers, and a screen without any is answered there" {

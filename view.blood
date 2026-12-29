@@ -19,7 +19,7 @@ const FLARE: f32 = 14.0
 
 pub const APP_VERSION: str = "0.5.0"
 
-pub fn body_h(s: State) -> f32 { match s.page { .Talk => TALK_H, .Pulse => pulse_h(s), _ => PAGE_H } }
+pub fn body_h(s: State) -> f32 { match s.page { .Talk => talk_h(s), .Pulse => pulse_h(s), _ => PAGE_H } }
 
 /// What the closed notch shows beside itself, most urgent first. Over a full-screen app it keeps
 /// to what can't wait.
@@ -88,7 +88,7 @@ priv fn mouth_k(s: State) -> f32 { if s.near { 1.0 } else if s.settings.tilt { s
 priv fn card_w(p: Phase) -> f32 { if p is .Picking | .PickingTask { PANEL_W } else { CARD_W } }
 
 /// Size of the transparent window every shape fits in, with room for the bounce.
-pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 2.0 * FLARE + 24.0, h: g.notch_h + SETTINGS_H + 20.0 } }
+pub fn stage_size(g: Geometry) -> ui.app.Size { ui.app.Size { w: PANEL_W + 2.0 * FLARE + 24.0, h: g.notch_h + TALK_MAX + 20.0 } }
 
 // ---------------------------------------------------------------- root
 
@@ -540,7 +540,7 @@ priv fn draw_agent_prefs(s: State, w: f32, mut v: ui.View<Msg>) {
         pref("hands", "Hermes may put windows away", "", p.hands, w, Msg.Flip { which: 18 }, mut v)
     } else if ready {
         let just = s.ms - s.talk.copied < 1_600
-        v.row("plug", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 8.0 } }) { mut v =>
+        v.row("plug", ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
             v.col("c", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
                 v.text("t", "Let Hermes use the notch", text_st(ink(), font(12.5, ui.FACE_MEDIUM), mut v))
                 v.text("s", "One line in a terminal adds the plugin to Hermes.", text_st(ink_2(), font(11.0), mut v))

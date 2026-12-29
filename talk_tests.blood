@@ -199,7 +199,26 @@ test "a permission of Claude Code in another terminal is answered with its key" 
         let _ = told()
         event(mut s, "digit:1")
         let sent = told()
-        assert sent.contains("\"to\":\"hc:studio/t7\"") && sent.contains("\"key\":\"1\"") && sent.contains("\"label\":\"Yes\"")
+        assert sent.contains("\"to\":\"hc:studio/t7\"") && sent.contains("\"key\":\"1\"")
+        // The bridge presses it only while all of this is still on that screen.
+        assert sent.contains("\"seen\":[\"Do you want to proceed?\",\"1. Yes\"]")
+    }
+}
+
+test "one that gave up says why, however briefly it was at work" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let v = Vital { id: "hc:studio/t7", name: "claude", machine: "studio", says: "working" }
+        look(mut s, v)
+        // Its screen has yet to be read.
+        v.failed = true
+        look(mut s, v)
+        v.says = "still"
+        v.screen = "⎯⎯⎯\n❯\n⎯⎯⎯\n⚠ Usage limit reached · limit resets 1pm\nesc to cancel"
+        look(mut s, v)
+        let i = life_of(s, "hc:studio/t7") ?? 9
+        assert s.lives[i].failed && s.lives[i].unseen && !s.lives[i].working
+        assert s.lives[i].said == "Usage limit reached · limit resets 1pm"
     }
 }
 

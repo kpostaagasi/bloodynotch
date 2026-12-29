@@ -49,7 +49,8 @@ pub struct Order {
     pub ask: str = ""
     pub picks: Vec<u64> = []
     pub key: str = ""
-    pub label: str = ""
+    /// What has to be on that screen still when the key is pressed.
+    pub seen: Vec<str> = []
     /// The call that is answered.
     pub call: str = ""
     pub ok: bool = false
@@ -335,7 +336,8 @@ priv fn reply(mut s: State, q: Ask, picks: Vec<u64>, text: str) needs { Mac } {
         for c in s.calls.clone() { if c.call == q.id { done(c, true, if text.is_empty() { q.choices[picks[0]].clone() } else { text.clone() }) } }
         s.calls.retain { c => c.call != q.id }
     } else if q.kind == "keys" {
-        order(Order { act: "answer", to: to.clone(), key: "${picks[0] + 1}", label: q.choices[picks[0]].clone() })
+        let n = picks[0]
+        order(Order { act: "answer", to: to.clone(), key: q.keys[n].clone(), seen: q.seen(n) })
     } else {
         order(Order { act: "answer", to: to.clone(), ask: q.id.clone(), picks: picks.clone(), text: text.clone() })
     }
@@ -592,7 +594,7 @@ pub fn line_box(s: State) -> str {
     let x = 14.0 + 20.0 - PANEL_W / 2.0
     if composing(s) && !asked(s).open() { return "${x.to_i64()},${(s.geo.notch_h + COMPOSE_Y + 9.0).to_i64()},${w.to_i64()},${(COMPOSE_H - 18.0).to_i64()}" }
     let h = bar_h(s)
-    "${x.to_i64()},${(s.geo.notch_h + TALK_H - 12.0 - h + 7.0).to_i64()},${(w - BAR_KEYS).to_i64()},${(h - 14.0).to_i64()}"
+    "${x.to_i64()},${(s.geo.notch_h + talk_h(s) - 12.0 - h + 7.0).to_i64()},${(w - BAR_KEYS).to_i64()},${(h - 14.0).to_i64()}"
 }
 
 priv fn hint(s: State) -> str {

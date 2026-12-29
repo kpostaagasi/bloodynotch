@@ -12,6 +12,8 @@ pub struct Ask {
     /// The command a permission is about.
     pub more: str = ""
     pub choices: Vec<str> = []
+    /// The key that gives each of them, where a key does.
+    pub keys: Vec<str> = []
     /// When it stops waiting, in Unix milliseconds; 0 when it does not say.
     pub until: i64 = 0
     /// More than one choice may be right.
@@ -24,6 +26,9 @@ pub fn Ask.open(a: Ask) -> bool { !a.id.is_empty() }
 
 /// Whether it can be answered from here.
 pub fn Ask.here(a: Ask) -> bool { a.open() && a.kind != "screen" && a.kind != "elsewhere" }
+
+/// The question in one line. "Do you want to proceed?" says less than what it is about.
+pub fn Ask.short(a: Ask) -> str { if a.kind == "keys" && !a.more.is_empty() { one_line(a.more) } else { one_line(plain(a.text)) } }
 
 /// Whether an answer in your own words will do.
 pub fn Ask.free(a: Ask) -> bool { a.kind == "clarify" || a.kind == "notch" }
@@ -85,6 +90,30 @@ priv fn one_line(s: str) -> str { std.text.join(s.split_whitespace(), " ") }
 priv fn full_lines(s: str) -> Vec<str> {
     let out: Vec<str> = []
     for l in s.lines() { let t = l.trim(); if !t.is_empty() { out.push(t) } }
+    out
+}
+
+/// The lines of `text`, those longer than `per` letters broken at a space where there is one.
+pub fn folded(text: str, per: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in full_lines(text) {
+        let rest = l.clone()
+        while letters(rest) > per {
+            let i: u64 = 0
+            let n: u64 = 0
+            let space: u64 = 0
+            while i < rest.len() && n < per {
+                if rest.byte(i) == ' ' && n > per / 2 { space = i }
+                i += 1
+                while i < rest.len() && !rest.is_char_boundary(i) { i += 1 }
+                n += 1
+            }
+            let at = if space > 0 { space } else { i }
+            out.push(rest[..at].clone())
+            rest = rest[at..].trim()
+        }
+        out.push(rest)
+    }
     out
 }
 
@@ -195,30 +224,109 @@ priv fn without_key(label: str) -> str {
     if at > 1 && l.len() - at <= 10 { l[..at - 1].trim() } else { l }
 }
 
-/// The question on an agent's own screen: numbered answers, and above them what they are about.
+/// A line drawn across the screen, as the bridge writes it down, and what stands for lines that were
+/// left out.
+const RULE: str = "⎯⎯⎯"
+const CUT: str = "…"
+
+/// Lines `from` to `to` of a screen, without the rules among them.
+priv fn between(ls: Vec<str>, from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to {
+        if ls[i] == RULE { continue }
+        if !out.is_empty() { out.push("\n") }
+        out.push(ls[i])
+    }
+    out
+}
+
+/// The question on an agent's own screen: what it is about, the answers, and the key for each of them.
 /// Without any it can only be answered there.
 pub fn question_on(screen: str) -> Ask {
     let ls = screen.lines()
     let first = ls.len()
     for i in 0..ls.len() { let (n, _) = numbered(ls[i]); if n == 1 { first = i } }
     let choices: Vec<str> = []
+    let keys: Vec<str> = []
+    let next: u64 = 1
+    let ticks = false
     for i in first..ls.len() {
         let (n, at) = numbered(ls[i])
-        if n == choices.len() + 1 && n <= 4 { choices.push(without_key(ls[i][at..])) }
+        if n != next { continue }
+        next += 1
+        let said = without_key(ls[i][at..])
+        let label = without_box(said)
+        if label != said { ticks = true }
+        // These two open a line to write in, and that is there.
+        if choices.len() == 4 || label.starts_with("Type something") || label.starts_with("Chat about") { continue }
+        choices.push(label)
+        keys.push("${n}")
     }
-    if choices.len() < 2 { return Ask { id: "elsewhere", kind: "elsewhere" } }
-    // The nearest line that asks, and either what stands between it and the answers or what leads to it.
-    let least = if first > 5 { first - 5 } else { 0 }
+    if choices.len() < 2 { return side_by_side(ls) }
+    // What it is about begins below the last line drawn across the screen. Where there is none, only the
+    // nearest lines are certain to belong to it.
+    let top = first
+    while top > 0 && ls[top - 1] != RULE { top -= 1 }
+    let least = if top > 0 { top } else if first > 12 { first - 12 } else { 0 }
     let at = first
     for i in least..first { if ls[i].ends_with("?") { at = i } }
-    let text = if at < first { ls[at].clone() } else if first > 0 { ls[first - 1].clone() } else { "" }
-    let from = if at + 1 < first { at + 1 } else if at > 3 { at - 3 } else { 0 }
-    let to = if at + 1 < first { first } else { at }
-    let more = ""
-    for i in from..to {
-        if at == first || i == at { continue }
-        if !more.is_empty() { more.push("\n") }
-        more.push(ls[i])
-    }
-    Ask { id: "${text}|${more}|${choices.len()}", kind: "keys", text: text.clone(), more, choices, left: 1 }
+    let text = if at < first { ls[at].clone() } else { "" }
+    // Either it stands between the question and the answers, or it leads to the question.
+    let after = at + 1 < first
+    let from = if after { at + 1 } else if top > 0 { top } else if at > least + 3 { at - 3 } else { least }
+    let to = if after { first } else { at }
+    let cut = !after && top == 0 && from > 0
+    // The heading above a command says nothing the command doesn't, and neither do the names of the
+    // questions above one of them.
+    if !after && ((from + 1 < to && ls[from].ends_with(" command")) || (from < to && (ls[from].starts_with("Ask  ") || ls[from].starts_with("Ask · ")))) { from += 1 }
+    let more = between(ls, from, to)
+    if cut { more = "${CUT}\n${more}" }
+    // Where several may be right a number only ticks one, and sending them off takes more than a key.
+    Ask { id: "${text}|${more}|${choices.len()}", kind: if ticks { "elsewhere" } else { "keys" }, text: text.clone(), more: more.clone(), choices, keys, left: 1 }
+}
+
+/// An answer without the box in front of it that can be ticked.
+priv fn without_box(label: str) -> str {
+    let end = label.find("] ") ?? label.len()
+    if label.starts_with("[") && end < 6 { label[end + 2..].clone() } else { label.clone() }
+}
+
+/// OpenCode puts its answers side by side. Enter takes the marked one, which is the first until somebody
+/// moves the mark there; Esc refuses whatever is marked.
+priv fn side_by_side(ls: Vec<str>) -> Ask {
+    let row = ls.len()
+    for i in 0..ls.len() { if ls[i].contains("Allow once") && ls[i].contains("Reject") { row = i } }
+    if row == ls.len() { return out_of_reach(ls) }
+    let at = row
+    for i in 0..row { if ls[i].contains("Permission required") { at = i } }
+    if at == row { return out_of_reach(ls) }
+    let more = between(ls, at + 1, row)
+    Ask { id: "side|${more}", kind: "keys", text: "Permission required", more: more.clone(), choices: ["Allow once", "Reject"], keys: ["enter", "esc"], left: 1 }
+}
+
+/// A question with answers of another shape: it is read here and answered there.
+priv fn out_of_reach(ls: Vec<str>) -> Ask {
+    let text = ""
+    for l in ls { if l.ends_with("?") { text = l.clone() } }
+    Ask { id: "elsewhere|${text}", kind: "elsewhere", text: text.clone(), left: 1 }
+}
+
+/// Everything somebody has read before giving answer `n` on an agent's own screen. The bridge looks
+/// whether it is still there before it presses the key.
+pub fn Ask.seen(a: Ask, n: u64) -> Vec<str> {
+    let out = full_lines(a.more)
+    out.retain { l => l != CUT }
+    if !a.text.is_empty() { out.push(a.text.clone()) }
+    out.push(if a.keys[n].len() == 1 { "${a.keys[n]}. ${a.choices[n]}" } else { a.choices[n].clone() })
+    out
+}
+
+/// Why an agent gave up, in the words on its screen.
+pub fn trouble_on(screen: str) -> str {
+    let found = ""
+    for l in full_lines(screen) { if has(l.lower(), ["limit", "error", "failed", "overloaded", "quota"]) { found = l.clone() } }
+    // Without the sign in front.
+    let i: u64 = 0
+    while i < found.len() && (found.byte(i) >= 128 || found.byte(i) == ' ') { i += 1 }
+    if i < found.len() { found[i..].clone() } else { "It stopped with an error" }
 }

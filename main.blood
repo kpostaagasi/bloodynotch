@@ -787,13 +787,13 @@ priv fn flatline(mut s: State, id: str, worked: bool) needs { Mac } {
     let own = s.mine.contains(id)
     if talking(s) && s.talk.to == id { order(Order { act: "read", to: id.clone() }); return }
     // Whoever was sent off from here reports back in any case.
-    if !worked || !l.agent || l.ask.open() || watched(s, l) || (!own && (l.quiet || l.last - l.since < WORTH_TELLING)) { return }
+    if !worked || !l.agent || l.ask.open() || watched(s, l) || (!own && (l.quiet || (!l.failed && l.last - l.since < WORTH_TELLING))) { return }
     // While the mark is there already, another agent only gets it a new check.
     s.done_from = if flatlined(s) > 0 { s.ms - DONE_CHECK } else { s.ms }
     s.lives[i].unseen = true
     if s.phase is .Idle {
         let words = gist(l.said)
-        if words.is_empty() { peek(mut s, "waveform.path.ecg", "${l.name} is waiting", l.place) } else { peek_for(mut s, l.path, l.name, words) }
+        if words.is_empty() { peek(mut s, "waveform.path.ecg", "${l.name} is waiting", l.place) } else { peek_for(mut s, l.path, if l.failed { "${l.name} stopped" } else { l.name.clone() }, words) }
     }
     if s.settings.flat_sound { let _ = Mac.send("tone", "") }
 }
@@ -809,7 +809,8 @@ priv fn wonder(mut s: State, id: str) needs { Mac } {
         if s.talk.keys { s.talk.writing = l.ask.free() }
         return
     }
-    announce(mut s, "${l.name} asks", l.path, if l.ask.text.is_empty() { "It has a question on its own screen" } else { l.ask.text.clone() })
+    let asks = l.ask.short()
+    announce(mut s, "${l.name} asks", l.path, if asks.is_empty() { "It has a question on its own screen" } else { asks })
 }
 
 /// What the Mac reports by itself: music, charge, levels, devices, the day.

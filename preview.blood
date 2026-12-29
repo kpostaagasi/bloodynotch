@@ -127,7 +127,23 @@ priv fn demo_talk(mut s: State, name: str) {
         l = demo_life("Claude Code", "website on studio", "", 252, 0)
         l.id = "hc:studio/t7"
         s.talk.to = l.id.clone()
-        l.ask = question_on("Bash command\nnpm run build\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don't ask again for npm run build commands in ~/website\n3. No, and tell Claude what to do differently (esc)")
+        l.ask = question_on("⎯⎯⎯\nBash command\nInstall the packages and build the site\ncd ~/website && npm ci && npm run build\nDo you want to proceed?\n❯ 1. Yes\n2. Yes, and don't ask again for npm ci and npm run build commands in ~/website\n3. Yes, and switch to auto mode · auto mode handles these prompts for you\n4. No")
+    } else if name == "talk_long" || name == "talk_script" {
+        l = demo_life("Claude Code", "website on studio", "", 252, 0)
+        l.id = "hc:studio/t7"
+        s.talk.to = l.id.clone()
+        let more = if name == "talk_long" { "Remove the old build and publish the new one\ncd ~/website && rm -rf dist .cache && npm ci --prefer-offline && npm run build -- --minify && rsync -a --delete dist/ deploy@example.com:/srv/www/ && ssh deploy@example.com 'systemctl reload nginx'" } else { "Write the server's settings\ncat > server.conf <<'EOF'\nlisten 80;\nserver_name example.com;\nroot /srv/www;\ngzip on;\nautoindex off;\nEOF" }
+        l.ask = question_on("⎯⎯⎯\nBash command\n${more}\nDo you want to proceed?\n❯ 1. Yes\n2. No")
+    } else if name == "talk_tick" {
+        l = demo_life("Claude Code", "website on studio", "", 252, 0)
+        l.id = "hc:studio/t7"
+        s.talk.to = l.id.clone()
+        l.ask = question_on("⎯⎯⎯\nAsk · Pages\nWhich pages should get the new header?\n❯ 1. [ ] Home\n2. [✔] Prices\n3. [ ] Contact\n4. [ ] Type something else")
+    } else if name == "talk_side" {
+        l = demo_life("OpenCode", "api on studio", "", 47, 0)
+        l.id = "hc:studio/t1"
+        s.talk.to = l.id.clone()
+        l.ask = question_on("△ Permission required\n$ cargo publish --dry-run\nAllow once  Always allow  Reject  ⇆ select  enter confirm")
     } else if name == "talk_far" {
         l = demo_life("OpenCode", "api on studio", "", 47, 0)
         l.id = "hc:studio/t1"
@@ -265,6 +281,16 @@ priv fn scene(name: str) -> State {
     else if name == "pulse_two" { s.page = .Pulse; s.lives = [demo_lives()[0].clone(), demo_lives()[1].clone()]; s.ms += 640 }
     else if name == "pulse_done" { s.page = .Pulse; s.lives = [demo_lives()[1].clone()] }
     else if name == "pulse_empty" { s.page = .Pulse; s.links = demo_links() }
+    else if name == "pulse_stops" {
+        s.page = .Pulse
+        let a = demo_life("Claude Code", "website on studio", "", 252, 0)
+        a.ask = question_on("⎯⎯⎯\nBash command\nnpm ci && npm run build\nDo you want to proceed?\n❯ 1. Yes\n2. No")
+        let b = demo_life("Codex", "api on studio", "", 611, 4)
+        b.failed = true
+        b.said = trouble_on("⚠ Usage limit reached · limit resets 1pm")
+        s.lives = [a, b]
+        s.ms += 640
+    }
     else if name == "pulse_many" {
         s.page = .Pulse
         s.links = demo_links()
@@ -360,8 +386,8 @@ priv fn shoot(name: str, out: str) -> bool needs { Mac, ui.WindowHost } {
 pub fn scenes() -> Vec<str> {
     [
         "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop", "shelf_gift",
-        "pulse", "pulse_one", "pulse_two", "pulse_done", "pulse_empty", "pulse_many",
-        "talk_work", "talk_done", "talk_ask", "talk_many", "talk_allow", "talk_keys", "talk_far", "talk_call", "talk_new", "talk_with", "talk_hear", "talk_fail", "talk_none",
+        "pulse", "pulse_one", "pulse_two", "pulse_done", "pulse_empty", "pulse_many", "pulse_stops",
+        "talk_work", "talk_done", "talk_ask", "talk_many", "talk_allow", "talk_keys", "talk_long", "talk_script", "talk_tick", "talk_side", "talk_far", "talk_call", "talk_new", "talk_with", "talk_hear", "talk_fail", "talk_none",
         "wing_ask", "wing_note", "wing_near", "peek_ask", "peek_done", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
         "arrest", "arrest_charge", "arrest_jolt60", "arrest_jolt260", "arrest_back", "arrest_lost", "wing_arrest", "wing_soon_now",
         "set0", "set1", "set2", "set2_plug", "set3", "set4", "set5", "set6", "set6_quiet", "set6_found", "set6_load", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",

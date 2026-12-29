@@ -4,14 +4,17 @@
 
 #import "nt.h"
 
-/// Seconds between two lists, with and without anybody on them, and between two looks at a blocked screen.
-static const unsigned LIST_EVERY = 3, LIST_IDLE_EVERY = 15, READ_EVERY = 4;
+/// Seconds between two lists, with and without anybody on them, and between two looks at the screen of
+/// somebody who waits: in the first minute and later on.
+static const unsigned LIST_EVERY = 3, LIST_IDLE_EVERY = 15, READ_EVERY = 4, READ_LATER = 20;
 /// Letters and lines kept from the end of a screen.
 static const NSUInteger SCREEN_MAX = 2400, LINES_MAX = 40;
+/// Stands for a line drawn across the screen. doing.blood knows it too.
+static NSString *const RULE = @"⎯⎯⎯";
 
 static NSArray<NSDictionary *> *g_sessions;
-static NSMutableDictionary<NSString *, NSString *> *g_asking;      // address -> its screen
-static NSMutableDictionary<NSString *, NSNumber *> *g_read_at;
+static NSMutableDictionary<NSString *, NSString *> *g_asking;              // address -> its screen
+static NSMutableDictionary<NSString *, NSNumber *> *g_read_at, *g_since;   // when it was read last, and first
 static unsigned g_seconds, g_next;
 static BOOL g_listing;
 
@@ -48,16 +51,21 @@ static void hc(NSArray<NSString *> *words, void (^then)(id answer)) {
 
 static BOOL is_address(NSString *a) { return a.length && [a rangeOfString:@"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$" options:NSRegularExpressionSearch].location != NSNotFound; }
 
+/// The name of the program, where Herdr Core has another one for the agent.
+static NSString *program_of(NSString *agent) { return [agent isEqual:@"claude-code"] ? @"claude" : agent; }
+
 /// The words on a screen without its frames, its empty lines and the room between columns.
 static NSString *words_on(NSString *screen) {
-    static NSRegularExpression *frames, *gaps;
+    static NSRegularExpression *rules, *frames, *gaps;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        rules = [NSRegularExpression regularExpressionWithPattern:@"^\\s*[\\u2500\\u2501\\u2550]{20,}\\s*$" options:0 error:nil];
         frames = [NSRegularExpression regularExpressionWithPattern:@"[\\u2500-\\u259F\\u2800-\\u28FF]" options:0 error:nil];
         gaps = [NSRegularExpression regularExpressionWithPattern:@"[ \\t]{3,}" options:0 error:nil];
     });
     NSMutableArray *kept = [NSMutableArray array];
     for (NSString *raw in [screen componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        if ([rules firstMatchInString:raw options:0 range:NSMakeRange(0, raw.length)]) { if (![kept.lastObject isEqual:RULE]) [kept addObject:RULE]; continue; }
         NSString *line = [frames stringByReplacingMatchesInString:raw options:0 range:NSMakeRange(0, raw.length) withTemplate:@" "];
         line = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         line = [gaps stringByReplacingMatchesInString:line options:0 range:NSMakeRange(0, line.length) withTemplate:@"  "];
@@ -76,12 +84,15 @@ static void read_screen(NSString *address, void (^then)(NSString *text)) {
     });
 }
 
-static void look_at_question(NSString *address) {
+/// Reads the screen of somebody who waits, unless that was just done.
+static void look_at_screen(NSString *address) {
     NSNumber *before = g_read_at[address];
-    if (before && g_seconds - before.unsignedIntValue < READ_EVERY) return;
+    if (!g_since[address]) g_since[address] = @(g_seconds);
+    unsigned every = g_seconds - g_since[address].unsignedIntValue < 60 ? READ_EVERY : READ_LATER;
+    if (before && g_seconds - before.unsignedIntValue < every) return;
     g_read_at[address] = @(g_seconds);
     read_screen(address, ^(NSString *text) {
-        // It may have moved on in the meantime. A screen nobody can read still has a question on it.
+        // It may have moved on in the meantime. A screen nobody can read still has something on it.
         if (!text.length) text = g_asking[address] ?: @"?";
         if (!g_read_at[address] || [g_asking[address] isEqual:text]) return;
         g_asking[address] = text;
@@ -89,29 +100,38 @@ static void look_at_question(NSString *address) {
     });
 }
 
+static void forget_screen(NSString *address) {
+    [g_read_at removeObjectForKey:address];
+    [g_since removeObjectForKey:address];
+    [g_asking removeObjectForKey:address];
+}
+
 static void take(id answer, NSSet<NSString *> *agents) {
     NSArray *list = [answer isKindOfClass:NSDictionary.class] && [answer[@"terminals"] isKindOfClass:NSArray.class] ? answer[@"terminals"] : @[];
     NSMutableArray *found = [NSMutableArray array];
-    NSMutableSet *blocked = [NSMutableSet set];
+    NSMutableSet *waiting = [NSMutableSet set];
     long long ms = (long long)(NSDate.date.timeIntervalSince1970 * 1000);
     for (NSDictionary *t in list) {
         if (![t isKindOfClass:NSDictionary.class] || ![t[@"state"] isEqual:@"live"] || ![t[@"status"] isKindOfClass:NSString.class]) continue;
-        NSString *address = [t[@"address"] description] ?: @"", *agent = [t[@"agent"] description].lowercaseString ?: @"";
+        NSString *address = [t[@"address"] description] ?: @"", *agent = program_of([t[@"agent"] description].lowercaseString ?: @""), *status = t[@"status"];
         if (![agents containsObject:agent] || !is_address(address)) continue;
-        if ([t[@"status"] isEqual:@"blocked"]) [blocked addObject:address];
+        // One that gave up has the reason on its screen, like one that asks has its question.
+        BOOL asks = [status isEqual:@"blocked"], failed = [status isEqual:@"error"];
+        if (asks || failed) [waiting addObject:address];
         NSRange slash = [address rangeOfString:@"/"];
         [found addObject:@{ @"id" : [@"hc:" stringByAppendingString:address], @"name" : agent, @"cwd" : [t[@"cwd"] description] ?: @"",
                             @"machine" : slash.location == NSNotFound ? @"" : [address substringToIndex:slash.location],
-                            @"says" : [@[ @"working", @"blocked" ] containsObject:t[@"status"]] ? @"working" : @"still", @"blocked" : [t[@"status"] isEqual:@"blocked"] ? @YES : @NO, @"wrote" : @(ms) }];
+                            @"says" : asks || failed || [status isEqual:@"working"] ? @"working" : @"still",
+                            @"blocked" : asks ? @YES : @NO, @"failed" : failed ? @YES : @NO, @"wrote" : @(ms) }];
     }
-    for (NSString *a in g_read_at.allKeys) if (![blocked containsObject:a]) { [g_read_at removeObjectForKey:a]; [g_asking removeObjectForKey:a]; }
-    for (NSString *a in blocked) look_at_question(a);
+    for (NSString *a in g_read_at.allKeys) if (![waiting containsObject:a]) forget_screen(a);
+    for (NSString *a in waiting) look_at_screen(a);
     g_sessions = found;
 }
 
 /// Once a second while the agents are watched.
 void herdr_tick(NSSet<NSString *> *agents) {
-    if (!g_asking) { g_asking = [NSMutableDictionary dictionary]; g_read_at = [NSMutableDictionary dictionary]; }
+    if (!g_asking) { g_asking = [NSMutableDictionary dictionary]; g_read_at = [NSMutableDictionary dictionary]; g_since = [NSMutableDictionary dictionary]; }
     if (++g_seconds < g_next || g_listing || !hc_path()) return;
     g_listing = YES;
     hc(@[ @"ls", @"--json" ], ^(id answer) {
@@ -122,7 +142,7 @@ void herdr_tick(NSSet<NSString *> *agents) {
     });
 }
 
-void herdr_stop(void) { g_sessions = nil; g_next = 0; [g_asking removeAllObjects]; [g_read_at removeAllObjects]; }
+void herdr_stop(void) { g_sessions = nil; g_next = 0; [g_asking removeAllObjects]; [g_read_at removeAllObjects]; [g_since removeAllObjects]; }
 
 NSArray<NSDictionary *> *herdr_lives(void) {
     NSMutableArray *all = [NSMutableArray array];
@@ -130,6 +150,8 @@ NSArray<NSDictionary *> *herdr_lives(void) {
         NSMutableDictionary *v = [s mutableCopy];
         NSString *screen = g_asking[[s[@"id"] substringFromIndex:3]];
         if (screen) v[@"screen"] = screen;
+        // That it gave up is told once the reason was read.
+        if (screen && [s[@"failed"] isEqual:@YES]) v[@"says"] = @"still";
         // The journals of agents on this Mac can be read as well.
         if (![s[@"machine"] length]) steps_fill(v, 0, 0);
         [all addObject:v];
@@ -137,13 +159,10 @@ NSArray<NSDictionary *> *herdr_lives(void) {
     return all;
 }
 
-/// Whether answer number `n` is still on the screen in these words.
-static BOOL still_asks(NSString *screen, NSString *key, NSString *label) {
-    for (NSString *line in [screen componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        NSRange at = [line rangeOfString:[key stringByAppendingString:@". "]];
-        if (at.location != NSNotFound && at.location < 12 && [line rangeOfString:[label substringToIndex:MIN(label.length, 18u)]].location != NSNotFound) return YES;
-    }
-    return NO;
+/// Whether everything the user has read is still on the screen.
+static BOOL still_there(NSString *screen, NSArray *seen) {
+    for (id line in seen) if (![line isKindOfClass:NSString.class] || [screen rangeOfString:line].location == NSNotFound) return NO;
+    return seen.count > 0;
 }
 
 /// Puts the files beside the terminal, on its own machine, and adds to `text` where they are.
@@ -157,18 +176,21 @@ static void put_files(NSString *address, NSMutableArray *files, NSString *text, 
     });
 }
 
-/// "answer" with "key" and "label", "write" with "text" and "files", "read", "stop" and "open".
+/// "answer" with "key" and what was "seen", "write" with "text" and "files", "read", "stop" and "open".
 void herdr_do(NSDictionary *m) {
     NSString *what = m[@"act"], *address = [[m[@"to"] description] substringFromIndex:3];
     if (!is_address(address)) return;
     void (^soon)(id) = ^(id answer) { (void)answer; g_next = 0; };
     if ([what isEqual:@"answer"]) {
-        NSString *key = [m[@"key"] description] ?: @"", *label = [m[@"label"] description] ?: @"";
+        NSString *key = [m[@"key"] description] ?: @"";
+        NSArray *seen = [m[@"seen"] isKindOfClass:NSArray.class] ? m[@"seen"] : @[];
         if ([key rangeOfString:@"^([0-9]|enter|esc)$" options:NSRegularExpressionSearch].location == NSNotFound) return;
-        // The agent may have asked something else since. Nobody answers a question they haven't read.
+        // It may want something else by now, with the same answers below. Nobody agrees to what they
+        // haven't read.
         read_screen(address, ^(NSString *text) {
-            if (!text || (label.length && !still_asks(text, key, label))) { push_event(@"unsent:The question has changed."); [g_read_at removeObjectForKey:address]; g_next = 0; return; }
-            hc(@[ @"keys", address, key ], soon);
+            if (!text || !still_there(text, seen)) { push_event(@"unsent:It asks something else now."); forget_screen(address); g_next = 0; return; }
+            // The next question may be up already.
+            hc(@[ @"keys", address, key ], ^(id answer) { (void)answer; forget_screen(address); g_next = 0; });
         });
     }
     else if ([what isEqual:@"write"] && [m[@"text"] length]) {
@@ -181,7 +203,12 @@ void herdr_do(NSDictionary *m) {
             });
         });
     }
-    else if ([what isEqual:@"read"]) read_screen(address, ^(NSString *text) { if (text) push_event([@"lines:" stringByAppendingString:json_text(@{ @"id" : m[@"to"], @"screen" : text })]); });
+    else if ([what isEqual:@"read"]) read_screen(address, ^(NSString *text) {
+        if (!text) return;
+        push_event([@"lines:" stringByAppendingString:json_text(@{ @"id" : m[@"to"], @"screen" : text })]);
+        // Whoever opens its page sees the question it has now.
+        if (text.length && g_read_at[address] && ![g_asking[address] isEqual:text]) { g_asking[address] = text; pulse_soon(); }
+    });
     else if ([what isEqual:@"stop"]) hc(@[ @"interrupt", address ], soon);
     else if ([what isEqual:@"open"]) herdr_attach(address);
 }

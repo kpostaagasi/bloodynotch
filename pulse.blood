@@ -42,8 +42,9 @@ pub struct Vital {
     /// Nobody waits for it, such as a job that runs by the clock.
     pub quiet: bool = false
     pub ask: Ask = Ask {}
-    /// Herdr Core sees a question on its screen, and these are the words on it.
+    /// Herdr Core sees a question on its screen, or that it gave up, and these are the words on it.
     pub blocked: bool = false
+    pub failed: bool = false
     pub screen: str = ""
 }
 
@@ -76,6 +77,8 @@ pub struct Life {
     pub full: f64 = 0.0
     pub kids: u64 = 0
     pub quiet: bool = false
+    /// It gave up, and what it said is why.
+    pub failed: bool = false
     pub ask: Ask = Ask {}
     /// The question that was answered here a moment ago: a report on its way may still have it.
     pub answered: str = ""
@@ -158,7 +161,8 @@ pub fn Life.meet(v: Vital) -> Life {
 priv fn Life.learn(mut l: Life, v: Vital, ms: i64) -> bool {
     l.title = v.title.clone()
     l.doing = doing_of(v.tool, v.on)
-    l.said = v.said.clone()
+    l.failed = v.failed && !v.screen.is_empty()
+    l.said = if l.failed { trouble_on(v.screen) } else { v.said.clone() }
     l.full = v.full
     l.kids = v.kids
     l.quiet = v.quiet
@@ -435,6 +439,7 @@ priv fn draw_life(s: State, i: u64, w: f32, h: f32, mut v: ui.View<Msg>) {
             if l.full >= 80.0 && !l.ask.open() { gauge("mem", 14.0, 1.0 - l.full.to_f32() / 100.0, mut v) }
             if l.ask.open() { v.text("t", "Asks you", cap_st(fresh(1.0), font(12.0, ui.FACE_SEMIBOLD), mut v)) }
             else if l.working { v.text("t", mmss(l.worked(s.ms)), cap_st(ink(), number(if big { 26.0 } else { 15.0 }), mut v)) }
+            else if l.failed { v.text("t", "Stopped", cap_st(if l.unseen { fresh(1.0) } else { ink_2() }, font(12.0, ui.FACE_SEMIBOLD), mut v)) }
             else if l.unseen { v.text("t", "Waiting", cap_st(fresh(1.0), font(12.0, ui.FACE_SEMIBOLD), mut v)) }
             else { v.text("t", "At rest", cap_st(ink_3(), font(12.0, ui.FACE_MEDIUM), mut v)) }
         }
@@ -446,7 +451,8 @@ priv fn draw_life_words(l: Life, w: f32, big: bool, mut v: ui.View<Msg>) {
     let head = font(if big { 16.0 } else { 13.0 }, ui.FACE_SEMIBOLD)
     let small = font(if big { 12.5 } else { 11.5 })
     let about = about_of(l)
-    let said = if l.ask.open() { if l.ask.text.is_empty() { "Its question is on its own screen" } else { plain(l.ask.text) } } else if l.working { "" } else { gist(l.said) }
+    let asks = l.ask.short()
+    let said = if l.ask.open() { if asks.is_empty() { "Its question is on its own screen" } else { asks } } else if l.working { "" } else { gist(l.said) }
     let doing = l.working && !l.ask.open() && (!l.doing.verb.is_empty() || l.kids > 0)
     let second = doing || !said.is_empty()
     v.row("n", ui.Box { w: .Fixed { pt: w }, gap: 7.0, align: .Center }) { mut v =>

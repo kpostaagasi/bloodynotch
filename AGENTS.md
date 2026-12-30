@@ -9,6 +9,8 @@ A macOS notch app written in [Blood](https://github.com/anomalyco/blood), with O
 - `view.blood`, `pages.blood`: what is drawn. `theme.blood`: colours, type and shared controls. `liquid.blood`: everything red.
 - `warp.blood`: the mesh a falling window follows.
 - `pulse.blood`: which agents are at work, told from terminals that move, and their heart monitor. `tilt.blood`: when a dip of the lid pours. `vampires.blood`: who uses the battery. `nosebleed.blood`: the drop under a hot notch, as an outline that is filled in rows.
+- `doing.blood`: what an agent does and asks, read from journals and screens. `talk.blood`, `talk_page.blood`: questions, answers and new tasks. `arrest.blood`: apps that hang, and the shock. `heart.blood`: the beat before a meeting.
+- `hermes-plugin/`: a Python plugin for Hermes Agent, on its own. Its event names and fields must match `native/hermes.m`.
 - `bridge.blood` declares the `Mac` service, `native/` implements it.
 
 ## Rules
@@ -16,7 +18,9 @@ A macOS notch app written in [Blood](https://github.com/anomalyco/blood), with O
 - Black is the hardware, cream is text, and everything red is a liquid that moves only while something is going on. At rest the app draws nothing.
 - macOS stays behind the `Mac` service, so tests run against `CalmMac` and never touch the machine. A new operation goes in four places: the service, the `extern service`, the live layer and `CalmMac`.
 - One canvas holds 128 triangles and 256 strokes. Whatever comes after that is dropped without an error.
-- No network code.
+- No network code, with two exceptions: `native/hermes.m` talks to the user's own Hermes gateway, through ssh when it is on another machine, and `native/update.m` looks for a new version.
+- Agents are read, never set up: no hooks and no changes to their files. A key is pressed for the user only while every line they read is still on that screen.
+- An event or command that crosses the bridge needs both ends. The tests fake the `Mac` service, so a word nobody reads on the other side passes all of them.
 
 ## Looking at it
 

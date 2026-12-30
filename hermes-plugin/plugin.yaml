@@ -1,0 +1,13 @@
+name: bloodynotch
+version: 0.1.0
+description: Use the BloodyNotch notch on the user's Mac from Hermes.
+author: Kamil Postaağası
+license: MIT
+homepage: https://github.com/kpostaagasi/bloodynotch
+requires_hermes: ">=1.1.0"
+provides_tools:
+  - notch
+tags:
+  - macos
+  - notch
+  - desktop

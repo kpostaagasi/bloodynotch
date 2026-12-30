@@ -229,8 +229,8 @@ priv fn scene(name: str) -> State {
         s.links = demo_links()
         if name.ends_with("_plug") { s.links[1].plugin = false }
         if name.ends_with("_quiet") { s.news.hear("ready") }
-        if name.ends_with("_found") { s.news.hear("found 0.6.0") }
-        if name.ends_with("_load") { s.news.hear("found 0.6.0"); s.news.hear("loading 42") }
+        if name.ends_with("_found") { s.news.hear("found 0.7.0") }
+        if name.ends_with("_load") { s.news.hear("found 0.7.0"); s.news.hear("loading 42") }
         s.lid.angle = 109.0
         s.settings.ignore = [Ignored { bundle: "a", app: "Terminal", path: "/System/Applications/Utilities/Terminal.app" }, Ignored { bundle: "b", app: "Freeform", path: "/System/Applications/Freeform.app" }]
         return s

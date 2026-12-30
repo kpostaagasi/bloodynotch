@@ -45,6 +45,16 @@ static NSRect mouth(void) {
     return NSMakeRect(NSMidX(s.frame) - w / 2 - REACH_X, NSMaxY(s.frame) - h - REACH_Y, w + 2 * REACH_X, h + REACH_Y + 2);
 }
 
+/// Whether the window has been carried from `a` to `b`. One that is resized by its left or top edge moves
+/// as well, but its other edges stay where they are.
+static BOOL carried(CGRect a, CGRect b) {
+    if (hypot(b.origin.x - a.origin.x, b.origin.y - a.origin.y) < MOVED) return NO;
+    BOOL same = fabs(b.size.width - a.size.width) < 2 && fabs(b.size.height - a.size.height) < 2;
+    BOOL left = fabs(b.origin.x - a.origin.x) < 2 || fabs(CGRectGetMaxX(b) - CGRectGetMaxX(a)) < 2;
+    BOOL up = fabs(b.origin.y - a.origin.y) < 2 || fabs(CGRectGetMaxY(b) - CGRectGetMaxY(a)) < 2;
+    return same || !left || !up;
+}
+
 static void near_now(BOOL near) {
     if (near == g_near) return;
     g_near = near;
@@ -64,7 +74,7 @@ static void moved(void) {
     if (g_near) return;
     // Text, sliders and files are dragged as well. Only a window that has come along is meant.
     CGRect now;
-    if (frame_now(g_wid, &now) && hypot(now.origin.x - g_home.origin.x, now.origin.y - g_home.origin.y) >= MOVED) near_now(YES);
+    if (frame_now(g_wid, &now) && carried(g_home, now)) near_now(YES);
 }
 
 static void hear(NSEvent *e) {

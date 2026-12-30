@@ -814,19 +814,25 @@ static void bring_forward(pid_t pid) {
     CFRelease(ax);
 }
 
-/// macOS lifts a window off the Dock while its app comes back. Whoever had it there wants it there, so
-/// this looks a few times and puts it down again.
-static void hold_place(id window, CGPoint p, int looks) {
-    if (!window || looks == 0) return;
+/// macOS lifts a window off the Dock while its app comes back, and one that was let go at the top edge
+/// may still be stretched. This looks a few times and puts it down again, until somebody takes hold of it.
+static void hold_place(id window, CGPoint p, CGSize s, int looks) {
+    if (!window || looks == 0 || NSEvent.pressedMouseButtons) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         AXUIElementRef w = (__bridge AXUIElementRef)window;
         CGRect at = ax_frame(w);
+        if (at.size.width > 0 && (fabs(at.size.width - s.width) > 1 || fabs(at.size.height - s.height) > 1)) {
+            AXValueRef sv = AXValueCreate(kAXValueTypeCGSize, &s);
+            AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
+            CFRelease(sv);
+            at = ax_frame(w);
+        }
         if (at.size.width > 0 && (fabs(at.origin.x - p.x) > 1 || fabs(at.origin.y - p.y) > 1)) {
             AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &p);
             AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
             CFRelease(pv);
         }
-        hold_place(window, p, looks - 1);
+        hold_place(window, p, s, looks - 1);
     });
 }
 
@@ -856,16 +862,51 @@ uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height
     }
     AXUIElementPerformAction(w, kAXRaiseAction);
     bring_forward(pid);
-    hold_place(g_windows[@(wid)], p, 5);
+    hold_place(g_windows[@(wid)], p, s, 12);
     [g_app_hidden removeObject:@(wid)];
     [g_windows removeObjectForKey:@(wid)];
     return 1;
 }
 
-/// Opens the app (and its document, when known) for a window that no longer exists.
-void nt_reopen(const uint8_t *path, size_t path_len, const uint8_t *link, size_t link_len) {
-    NSURL *app = [NSURL fileURLWithPath:text_in(path, path_len)];
-    NSString *l = text_in(link, link_len);
+/// An app that was opened again brings its windows along as new ones, those from the notch in the Dock.
+/// Finds the one that shows `link`.
+static id window_showing(NSString *path, NSString *link, pid_t *pid) {
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+        if (![app.bundleURL.path isEqual:path]) continue;
+        AXUIElementRef ax = AXUIElementCreateApplication(app.processIdentifier);
+        AXUIElementSetMessagingTimeout(ax, 0.6f);
+        id found = nil;
+        for (id w in standard_windows(ax)) if (!found && [window_link((__bridge AXUIElementRef)w) isEqual:link]) found = w;
+        CFRelease(ax);
+        if (found) { *pid = app.processIdentifier; return found; }
+    }
+    return nil;
+}
+
+/// Brings that new window to the old place. NO when no app that runs has one.
+static BOOL revive(NSString *path, NSString *link, CGRect r) {
+    pid_t pid = 0;
+    id again = link.length ? window_showing(path, link, &pid) : nil;
+    if (!again) return NO;
+    AXUIElementRef w = (__bridge AXUIElementRef)again;
+    AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &r.origin), sv = AXValueCreate(kAXValueTypeCGSize, &r.size);
+    AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanFalse);
+    AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
+    AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
+    CFRelease(pv);
+    CFRelease(sv);
+    AXUIElementPerformAction(w, kAXRaiseAction);
+    bring_forward(pid);
+    hold_place(again, r.origin, r.size, 12);
+    return YES;
+}
+
+/// Brings back a window that no longer exists: the new one with its document, or the document itself, or
+/// at least its app.
+void nt_reopen(const uint8_t *path, size_t path_len, const uint8_t *link, size_t link_len, float x, float y, float width, float height) {
+    NSString *where = text_in(path, path_len), *l = text_in(link, link_len);
+    if (revive(where, l, CGRectMake(x, y, width, height))) return;
+    NSURL *app = [NSURL fileURLWithPath:where];
     NSURL *doc = l.length ? ([NSURL URLWithString:l].scheme ? [NSURL URLWithString:l] : [NSURL fileURLWithPath:l]) : nil;
     NSWorkspaceOpenConfiguration *c = [NSWorkspaceOpenConfiguration configuration];
     if (doc) [NSWorkspace.sharedWorkspace openURLs:@[ doc ] withApplicationAtURL:app configuration:c completionHandler:nil];
@@ -1495,6 +1536,10 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"updates"]) { if (!staged()) update_run(number != 0); }
         else if ([c isEqual:@"look"]) update_look(number != 0);
         else if ([c isEqual:@"floor"]) find_floors(list_from(a));
+        else if ([c isEqual:@"again"]) {
+            NSDictionary *w = dict_from(a);
+            return revive([w[@"path"] description], [w[@"link"] description], CGRectMake([w[@"x"] doubleValue], [w[@"y"] doubleValue], [w[@"w"] doubleValue], [w[@"h"] doubleValue]));
+        }
         else return 0;
         return 1;
     }

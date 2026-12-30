@@ -20,7 +20,7 @@ pub service Mac {
     fn window_state(wid: u64) -> u64
     fn put_away(wid: u64) -> u64
     fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64
-    fn reopen(path: [u8], link: [u8])
+    fn reopen(path: [u8], link: [u8], x: f32, y: f32, w: f32, h: f32)
     fn recent_apps(mut out: [u8]) -> u64
     /// Answers `shot:<wid>` once a picture of the window is there; one that is still kept is used again.
     fn snapshot(wid: u64, path: [u8], w: f32, h: f32)
@@ -36,7 +36,7 @@ pub service Mac {
     fn login_wanted() -> u64
     /// Everything with a name and one argument: "seek", "volume", "output", "open", "thumb", "carry",
     /// "forget", "airdrop", "awake", "mirror", "askday", "done", "go", "prime", "away", "back", "names", "watch", "front", "quit",
-    /// "attach", "drain", "tone", "tasks", "ransom", "floor", "updates", "look", and "run" with the parts to keep running.
+    /// "attach", "drain", "tone", "tasks", "ransom", "floor", "updates", "look", "again", and "run" with the parts to keep running.
     fn send(cmd: [u8], arg: [u8]) -> u64
     /// The terminal or app behind a window of process `pid`, as one `Vital`.
     fn life_behind(pid: u64, mut out: [u8]) -> u64
@@ -65,7 +65,7 @@ pub extern service Bridge {
     fn window_state(wid: u64) -> u64 = "nt_window_state"
     fn put_away(wid: u64) -> u64 = "nt_put_away"
     fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64 = "nt_bring_back"
-    fn reopen(path: [u8], link: [u8]) = "nt_reopen"
+    fn reopen(path: [u8], link: [u8], x: f32, y: f32, w: f32, h: f32) = "nt_reopen"
     fn recent_apps(mut out: [u8]) -> u64 = "nt_recent_apps"
     fn snapshot(wid: u64, path: [u8], w: f32, h: f32) = "nt_snapshot"
     fn forget_snapshot(wid: u64) = "nt_forget_snapshot"
@@ -100,7 +100,7 @@ pub layer Mac.Live: Mac needs { Bridge } {
     fn window_state(wid: u64) -> u64 { Bridge.window_state(wid) }
     fn put_away(wid: u64) -> u64 { Bridge.put_away(wid) }
     fn bring_back(wid: u64, x: f32, y: f32, w: f32, h: f32) -> u64 { Bridge.bring_back(wid, x, y, w, h) }
-    fn reopen(path: [u8], link: [u8]) { Bridge.reopen(path, link) }
+    fn reopen(path: [u8], link: [u8], x: f32, y: f32, w: f32, h: f32) { Bridge.reopen(path, link, x, y, w, h) }
     fn recent_apps(mut out: [u8]) -> u64 { Bridge.recent_apps(mut out) }
     fn snapshot(wid: u64, path: [u8], w: f32, h: f32) { Bridge.snapshot(wid, path, w, h) }
     fn forget_snapshot(wid: u64) { Bridge.forget_snapshot(wid) }

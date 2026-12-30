@@ -32,7 +32,7 @@ priv layer CalmMac: Mac {
     fn window_state(_wid: u64) -> u64 { 1 }
     fn put_away(_wid: u64) -> u64 { 1 }
     fn bring_back(_wid: u64, _x: f32, _y: f32, _w: f32, _h: f32) -> u64 { 1 }
-    fn reopen(_path: [u8], _link: [u8]) {}
+    fn reopen(_path: [u8], _link: [u8], _x: f32, _y: f32, _w: f32, _h: f32) {}
     fn recent_apps(mut out: [u8]) -> u64 {
         let apps: Vec<App> = [App { bundle: "com.microsoft.Excel", app: "Excel", path: "/x" }]
         fill_text(mut out, std.json.encode(apps))

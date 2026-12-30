@@ -584,7 +584,7 @@ priv fn deliver(mut s: State) needs { Mac, std.sys.Fs } {
     }
     let there = Mac.bring_back(w.wid, w.x.to_f32(), w.y.to_f32(), w.w.to_f32(), w.h.to_f32()) == 1
     // A terminal that closed itself when its work was over is not missed.
-    if !there && s.cur.wait_life.is_empty() { Mac.reopen(w.path, w.link) }
+    if !there && s.cur.wait_life.is_empty() { Mac.reopen(w.path, w.link, w.x.to_f32(), w.y.to_f32(), w.w.to_f32(), w.h.to_f32()) }
     Mac.uncover()
     Mac.forget_snapshot(w.wid)
     s.items.retain { it => it.win.wid != w.wid }
@@ -1216,7 +1216,9 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             while j > 0 {
                 j -= 1
                 let w = s.items[j].win
-                let _ = Mac.bring_back(w.wid, w.x.to_f32(), w.y.to_f32(), w.w.to_f32(), w.h.to_f32())
+                if Mac.bring_back(w.wid, w.x.to_f32(), w.y.to_f32(), w.w.to_f32(), w.h.to_f32()) == 1 { continue }
+                // Its app was opened again meanwhile. One that does not run is left alone: the Mac may be shutting down.
+                let _ = Mac.send("again", std.json.encode(w))
             }
             s.items.clear()
             save(s)

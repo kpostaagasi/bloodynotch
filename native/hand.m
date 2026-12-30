@@ -80,9 +80,11 @@ static void hear(NSEvent *e) {
         moved();
     } else if (g_held) {        // macOS may tell of one release twice
         BOOL fed = g_near && NSPointInRect(NSEvent.mouseLocation, mouth());
-        g_held = g_near = NO;
-        if (g_wid) push_event(fed ? @"hand:drop" : @"hand:far");
-        if (fed) g_dropped = CFAbsoluteTimeGetCurrent(); else g_wid = 0;
+        g_held = NO;
+        if (!fed) { near_now(NO); g_wid = 0; return; }
+        g_near = NO;
+        g_dropped = CFAbsoluteTimeGetCurrent();
+        push_event(@"hand:drop");
     }
 }
 

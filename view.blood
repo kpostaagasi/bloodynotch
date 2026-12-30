@@ -556,7 +556,7 @@ pub fn link_text(l: Link) -> str {
     match l.state {
         "ready" => "Connected"
         "connecting" => "Connecting"
-        "absent" => "Not found"
+        "absent" => if l.why == "absent" { "Not running" } else { "Not found" }
         _ => if l.why == "unreachable" { "Out of reach, trying again" } else if l.why == "old" { "Its Hermes is too old" } else { "Trying again" }
     }
 }

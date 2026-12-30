@@ -159,6 +159,12 @@ pub fn homes(s: State) -> Vec<u64> {
     out
 }
 
+/// Whether Hermes is installed, but its gateway does not run.
+pub fn asleep(s: State) -> bool {
+    for l in s.links { if l.on && l.state != "ready" && l.why == "absent" { return true } }
+    false
+}
+
 /// Somebody with a question you are not looking at already: first the agents, then Hermes's tool.
 pub fn first_question(s: State) -> Option<str> {
     for l in s.lives { if l.agent && l.ask.open() && !watched(s, l) { return .Some(l.id.clone()) } }

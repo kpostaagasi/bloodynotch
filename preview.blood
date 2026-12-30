@@ -166,6 +166,7 @@ priv fn demo_talk(mut s: State, name: str) {
             s.t = 0.31
             s.talk.draft = "Remind me what I promised Ada last week"
         } else if name == "talk_none" { s.links = []; s.talk.to = "new:" }
+        else if name == "talk_rest" { s.links = [Link { name: "mac", label: "This Mac", on: true, state: "absent", why: "absent" }]; s.talk.to = "new:" }
         else if name == "talk_fail" { s.talk.failed = "Hermes on studio is out of reach." }
         return
     }
@@ -387,7 +388,7 @@ pub fn scenes() -> Vec<str> {
     [
         "now", "now_empty", "now_out", "pool", "pool_empty", "pool_focus", "pool_waits", "shelf", "shelf_empty", "shelf_drop", "shelf_gift",
         "pulse", "pulse_one", "pulse_two", "pulse_done", "pulse_empty", "pulse_many", "pulse_stops",
-        "talk_work", "talk_done", "talk_ask", "talk_many", "talk_allow", "talk_keys", "talk_long", "talk_script", "talk_tick", "talk_side", "talk_far", "talk_call", "talk_new", "talk_with", "talk_hear", "talk_fail", "talk_none",
+        "talk_work", "talk_done", "talk_ask", "talk_many", "talk_allow", "talk_keys", "talk_long", "talk_script", "talk_tick", "talk_side", "talk_far", "talk_call", "talk_new", "talk_with", "talk_hear", "talk_fail", "talk_none", "talk_rest",
         "wing_ask", "wing_note", "wing_near", "peek_ask", "peek_done", "vampires", "vampires_grow", "vampires_ac", "vampires_none",
         "arrest", "arrest_charge", "arrest_jolt60", "arrest_jolt260", "arrest_back", "arrest_lost", "wing_arrest", "wing_soon_now",
         "set0", "set1", "set2", "set2_plug", "set3", "set4", "set5", "set6", "set6_quiet", "set6_found", "set6_load", "times", "apps", "tasks", "notice_access", "notice_plain", "notice_ransom",

@@ -436,6 +436,17 @@ test "whoever was sent off from here reports back even after a second" {
     }
 }
 
+test "a Hermes that does not run is not taken for one that is missing" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        assert !asleep(s)
+        event(mut s, "links:[{\"name\":\"mac\",\"on\":true,\"state\":\"absent\",\"why\":\"absent\"}]")
+        assert asleep(s) && homes(s).is_empty() && link_text(s.links[0]) == "Not running"
+        event(mut s, "links:[{\"name\":\"mac\",\"on\":true,\"state\":\"absent\"}]")
+        assert !asleep(s) && link_text(s.links[0]) == "Not found"
+    }
+}
+
 test "the key passes by a question that can only be answered elsewhere" {
     provide { CalmMac, Overheard, std.sys.MemFs } {
         let s = with_hermes()

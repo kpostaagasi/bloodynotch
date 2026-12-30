@@ -369,9 +369,10 @@ priv fn draw_no_hermes(s: State, w: f32, mut v: ui.View<Msg>) {
     let coming = false
     for l in s.links { if l.on && l.state != "absent" { coming = true } }
     v.col("none", ui.Box { w: .Fixed { pt: w }, gap: 4.0, pad: ui.Insets { left: 20.0, right: 20.0, top: s.geo.notch_h + 56.0 } }) { mut v =>
-        v.text("t", if coming { "Looking for Hermes" } else { "Hermes Agent is not on this Mac" }, text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
-        v.text_box("s", "Hermes is an open agent that works on your own computer. With it you can hand over a window, drop a file or say what you need from right here.", .Fixed { pt: 460.0 }, .Hug, text_st(ink_2(), font(12.0), mut v))
+        let rests = asleep(s)
+        v.text("t", if rests { "Hermes is not running" } else if coming { "Looking for Hermes" } else { "Hermes Agent is not on this Mac" }, text_st(ink(), font(14.5, ui.FACE_SEMIBOLD), mut v))
+        v.text_box("s", if rests { "Open the Hermes app, or let it run by itself from now on with this line in Terminal: hermes gateway install. The notch finds it within a minute." } else { "Hermes is an open agent that works on your own computer. With it you can hand over a window, drop a file or say what you need from right here." }, .Fixed { pt: 460.0 }, .Hug, text_st(ink_2(), font(12.0), mut v))
         v.spacer("g", .Fill, .Fixed { pt: 8.0 })
-        if !coming { pill("get", "", "Get Hermes Agent", .Red, Msg.GetHermes, mut v) }
+        if !coming && !rests { pill("get", "", "Get Hermes Agent", .Red, Msg.GetHermes, mut v) }
     }
 }

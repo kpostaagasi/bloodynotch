@@ -9,8 +9,7 @@ static const CGFloat REACH_X = 70, REACH_Y = 34;
 static const CGFloat MOVED = 24;
 
 static id g_monitor;
-static BOOL g_held, g_searched, g_near;
-static NSPoint g_down;
+static BOOL g_held, g_near;
 static CGWindowID g_wid;
 static CGRect g_home;                   // where it was picked up, y down
 static CFAbsoluteTime g_dropped;
@@ -64,11 +63,6 @@ static void near_now(BOOL near) {
 static void moved(void) {
     NSPoint at = NSEvent.mouseLocation;
     if (!g_held) return;
-    if (!g_searched) {
-        if (hypot(at.x - g_down.x, at.y - g_down.y) < 4) return;
-        g_searched = YES;
-        g_wid = window_under(g_down, &g_home);
-    }
     if (!g_wid) return;
     if (!NSPointInRect(at, mouth())) { near_now(NO); return; }
     if (g_near) return;
@@ -80,9 +74,8 @@ static void moved(void) {
 static void hear(NSEvent *e) {
     if (e.type == NSEventTypeLeftMouseDown) {
         g_held = YES;
-        g_searched = NO;
-        g_wid = 0;
-        g_down = NSEvent.mouseLocation;
+        // Measured now: once it is on its way, macOS may report another size.
+        g_wid = window_under(NSEvent.mouseLocation, &g_home);
     } else if (e.type == NSEventTypeLeftMouseDragged) {
         moved();
     } else if (g_held) {        // macOS may tell of one release twice

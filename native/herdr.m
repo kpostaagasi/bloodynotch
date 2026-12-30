@@ -154,6 +154,8 @@ NSArray<NSDictionary *> *herdr_lives(void) {
         if (screen && [s[@"failed"] isEqual:@YES]) v[@"says"] = @"still";
         // The journals of agents on this Mac can be read as well.
         if (![s[@"machine"] length]) steps_fill(v, 0, 0);
+        // It has a question by its journal: look at its screen now, not at the next round.
+        if (v[@"ask"] && !screen) g_next = 0;
         [all addObject:v];
     }
     return all;

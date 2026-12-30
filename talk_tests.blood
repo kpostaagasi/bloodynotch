@@ -460,6 +460,24 @@ test "the key passes by a question that can only be answered elsewhere" {
     }
 }
 
+test "a question in Herdr Core is told once, when it can be answered" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let v = Vital { id: "hc:t1", name: "claude", path: "/h.app", machine: "", says: "working", wrote: s.ms, ask: Ask { id: "screen", kind: "screen", text: "Which fruit?", choices: ["Apple", "Banana"] } }
+        look(mut s, v)
+        assert !s.lives[0].ask.open()
+        v.blocked = true
+        v.screen = "⎯⎯⎯\nWhich fruit?\n❯ 1. Apple\n2. Banana"
+        look(mut s, v)
+        assert s.lives[0].ask.here()
+        event(mut s, "talk")
+        event(mut s, "digit:2")
+        v.screen = ""
+        look(mut s, v)
+        assert !s.lives[0].ask.open()
+    }
+}
+
 test "the same question on a screen counts again once the first is gone" {
     provide { CalmMac, Overheard, std.sys.MemFs } {
         let s = with_hermes()

@@ -167,7 +167,10 @@ priv fn Life.learn(mut l: Life, v: Vital, ms: i64) -> bool {
     l.kids = v.kids
     l.quiet = v.quiet
     let before = l.ask.id.clone()
-    l.ask = if v.blocked && !v.screen.is_empty() { question_on(v.screen) } else { v.ask.clone() }
+    // The journal of an agent in Herdr Core tells of a question before its screen has been read, and still
+    // does right after the answer. Only what is on the screen can be answered.
+    let early = l.id.starts_with("hc:") && v.ask.kind == "screen"
+    l.ask = if v.blocked && !v.screen.is_empty() { question_on(v.screen) } else if early { Ask {} } else { v.ask.clone() }
     // On a screen the same question may well come a second time: no, and then asked again. Once the first
     // is gone, the next is a new one.
     if l.id.starts_with("hc:") && !v.blocked { l.answered = "" }

@@ -820,10 +820,18 @@ static void hold_place(id window, CGPoint p, CGSize s, int looks) {
     if (!window || looks == 0 || NSEvent.pressedMouseButtons) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         AXUIElementRef w = (__bridge AXUIElementRef)window;
-        CGRect at = ax_frame(w);
-        if (at.size.width > 0 && (fabs(at.size.width - s.width) > 1 || fabs(at.size.height - s.height) > 1)) {
-            AXValueRef sv = AXValueCreate(kAXValueTypeCGSize, &s);
+        CGRect at = ax_frame(w), seen = at;
+        CGWindowID wid = 0;
+        if (_AXUIElementGetWindow(w, &wid) == kAXErrorSuccess) frame_now(wid, &seen);
+        BOOL told = fabs(at.size.width - s.width) > 1 || fabs(at.size.height - s.height) > 1;
+        BOOL shown = fabs(seen.size.width - s.width) > 1 || fabs(seen.size.height - s.height) > 1;
+        if (at.size.width > 0 && (told || shown)) {
+            // An app that believes it has this size already does nothing, so it is asked for another one first.
+            CGSize other = { s.width, s.height - 2 };
+            AXValueRef ov = AXValueCreate(kAXValueTypeCGSize, &other), sv = AXValueCreate(kAXValueTypeCGSize, &s);
+            if (!told) AXUIElementSetAttributeValue(w, kAXSizeAttribute, ov);
             AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
+            CFRelease(ov);
             CFRelease(sv);
             at = ax_frame(w);
         }

@@ -29,7 +29,8 @@ static CGWindowID window_under(NSPoint at, CGRect *frame) {
     return 0;
 }
 
-static BOOL frame_now(CGWindowID wid, CGRect *frame) {
+/// Where the window really is on the screen, y down. Its app may believe something else for a while.
+BOOL frame_now(CGWindowID wid, CGRect *frame) {
     const void *one[1] = { (void *)(uintptr_t)wid };
     CFArrayRef ids = CFArrayCreate(NULL, one, 1, NULL);
     NSArray *found = CFBridgingRelease(CGWindowListCreateDescriptionFromArray(ids));

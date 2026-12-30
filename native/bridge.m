@@ -853,6 +853,25 @@ static void hold_place(id window, CGPoint p, CGSize s, int looks) {
     });
 }
 
+/// Windows given back while BloodyNotch quits. There is no later look then, so `settle` waits for them.
+static NSMutableArray *g_leaving;
+
+static void stay(id window, CGPoint p, CGSize s) {
+    if (g_leaving && window) [g_leaving addObject:@[ window, [NSValue valueWithPoint:p], [NSValue valueWithSize:s] ]];
+    else hold_place(window, p, s, 12);
+}
+
+static void settle(void) {
+    for (int i = 0; i < 7 && g_leaving.count; i++) {
+        usleep(90000);
+        for (NSArray *one in g_leaving) {
+            AXUIElementRef w = (__bridge AXUIElementRef)one[0];
+            if (ax_frame(w).size.width > 0) put_at(w, [one[1] pointValue], [one[2] sizeValue]);
+        }
+    }
+    g_leaving = nil;
+}
+
 /// Brings the window back to its old place, in front. Returns 0 when it no longer exists.
 uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height) {
     dispatch_sync(lift_queue(), ^{});   // a lift still under way finishes first
@@ -875,7 +894,7 @@ uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height
     }
     AXUIElementPerformAction(w, kAXRaiseAction);
     bring_forward(pid);
-    hold_place(g_windows[@(wid)], p, s, 12);
+    stay(g_windows[@(wid)], p, s);
     [g_app_hidden removeObject:@(wid)];
     [g_windows removeObjectForKey:@(wid)];
     return 1;
@@ -906,7 +925,7 @@ static BOOL revive(NSString *path, NSString *link, CGRect r) {
     put_at(w, r.origin, r.size);
     AXUIElementPerformAction(w, kAXRaiseAction);
     bring_forward(pid);
-    hold_place(again, r.origin, r.size, 12);
+    stay(again, r.origin, r.size);
     return YES;
 }
 
@@ -1545,6 +1564,8 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"updates"]) { if (!staged()) update_run(number != 0); }
         else if ([c isEqual:@"look"]) update_look(number != 0);
         else if ([c isEqual:@"floor"]) find_floors(list_from(a));
+        else if ([c isEqual:@"leaving"]) g_leaving = [NSMutableArray array];
+        else if ([c isEqual:@"settle"]) settle();
         else if ([c isEqual:@"again"]) {
             NSDictionary *w = dict_from(a);
             return revive([w[@"path"] description], [w[@"link"] description], CGRectMake([w[@"x"] doubleValue], [w[@"y"] doubleValue], [w[@"w"] doubleValue], [w[@"h"] doubleValue]));

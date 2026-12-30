@@ -1213,6 +1213,7 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
         .Quit => {
             // Nothing stays hidden behind an app that is no longer running. The front one goes last.
             let j: u64 = s.items.len()
+            let _ = Mac.send("leaving", "")
             while j > 0 {
                 j -= 1
                 let w = s.items[j].win
@@ -1222,6 +1223,7 @@ priv fn act(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Mac, st
             }
             s.items.clear()
             save(s)
+            let _ = Mac.send("settle", "")
             let _ = Mac.send("run", "0")
             cmds.quit()
         }

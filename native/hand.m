@@ -75,7 +75,7 @@ static void hear(NSEvent *e) {
         g_down = NSEvent.mouseLocation;
     } else if (e.type == NSEventTypeLeftMouseDragged) {
         moved();
-    } else {
+    } else if (g_held) {        // macOS may tell of one release twice
         BOOL fed = g_near && NSPointInRect(NSEvent.mouseLocation, mouth());
         g_held = g_near = NO;
         if (g_wid) push_event(fed ? @"hand:drop" : @"hand:far");

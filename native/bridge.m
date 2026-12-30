@@ -670,13 +670,16 @@ uint64_t nt_window_state(uint64_t wid) {
     AXUIElementRef w = window_ref(wid);
     if (!w) return 0;
     CFTypeRef v = NULL;
+    AXUIElementSetMessagingTimeout(w, 0.4f);    // a frozen app must not freeze the notch
     AXError err = AXUIElementCopyAttributeValue(w, kAXMinimizedAttribute, &v);
+    AXUIElementSetMessagingTimeout(w, 0);
     if (v) { BOOL min = CFBooleanGetValue(v); CFRelease(v); if (min) return 1; }
     if (err == kAXErrorInvalidUIElement) return 0;
     pid_t pid = 0;
     AXUIElementGetPid(w, &pid);
     NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-    if (!app) return 0;
+    if (!app || app.terminated) return 0;
+    if (err == kAXErrorCannotComplete) return 1;    // no answer says nothing, so it stays where it was put
     return app.hidden ? 1 : 2;
 }
 

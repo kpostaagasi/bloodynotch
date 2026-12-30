@@ -99,11 +99,13 @@ static void feel_for_pulse(pid_t pid) {
 }
 
 static void open_again(NSRunningApplication *app, NSURL *where, int tries) {
-    if (!app.terminated && tries < 60) {
+    BOOL runs = app && !app.terminated;
+    if (runs && tries < 60) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ open_again(app, where, tries + 1); });
         return;
     }
-    if (!app.terminated) { push_event(@"lost"); return; }
+    // Asked for an app that is not there any more, macOS would put up a dialog of its own.
+    if (runs || ![where checkResourceIsReachableAndReturnError:nil]) { push_event(@"lost"); return; }
     NSWorkspaceOpenConfiguration *c = [NSWorkspaceOpenConfiguration configuration];
     c.activates = YES;
     [NSWorkspace.sharedWorkspace openApplicationAtURL:where configuration:c completionHandler:^(NSRunningApplication *a, NSError *e) {

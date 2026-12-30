@@ -814,32 +814,38 @@ static void bring_forward(pid_t pid) {
     CFRelease(ax);
 }
 
+static void set_point(AXUIElementRef w, CGPoint p) {
+    AXValueRef v = AXValueCreate(kAXValueTypeCGPoint, &p);
+    AXUIElementSetAttributeValue(w, kAXPositionAttribute, v);
+    CFRelease(v);
+}
+
+/// Gives a window its place and its size, where they are not right yet. macOS changes the size of a
+/// window that reaches down to the Dock when it is set there, so that happens at the top of the screen.
+static void put_at(AXUIElementRef w, CGPoint p, CGSize s) {
+    CGRect at = ax_frame(w);
+    if (fabs(at.size.width - s.width) > 1 || fabs(at.size.height - s.height) > 1) {
+        CGPoint free = p;
+        for (NSScreen *one in NSScreen.screens) {
+            CGFloat top = flip_height() - NSMaxY(one.frame);
+            if (p.x >= NSMinX(one.frame) && p.x < NSMaxX(one.frame) && p.y >= top && p.y < top + NSHeight(one.frame)) free.y = flip_height() - NSMaxY(one.visibleFrame);
+        }
+        AXValueRef v = AXValueCreate(kAXValueTypeCGSize, &s);
+        set_point(w, free);
+        AXUIElementSetAttributeValue(w, kAXSizeAttribute, v);
+        CFRelease(v);
+        at = ax_frame(w);
+    }
+    if (fabs(at.origin.x - p.x) > 1 || fabs(at.origin.y - p.y) > 1) set_point(w, p);
+}
+
 /// macOS lifts a window off the Dock while its app comes back, and one that was let go at the top edge
 /// may still be stretched. This looks a few times and puts it down again, until somebody takes hold of it.
 static void hold_place(id window, CGPoint p, CGSize s, int looks) {
     if (!window || looks == 0 || NSEvent.pressedMouseButtons) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         AXUIElementRef w = (__bridge AXUIElementRef)window;
-        CGRect at = ax_frame(w), seen = at;
-        CGWindowID wid = 0;
-        if (_AXUIElementGetWindow(w, &wid) == kAXErrorSuccess) frame_now(wid, &seen);
-        BOOL told = fabs(at.size.width - s.width) > 1 || fabs(at.size.height - s.height) > 1;
-        BOOL shown = fabs(seen.size.width - s.width) > 1 || fabs(seen.size.height - s.height) > 1;
-        if (at.size.width > 0 && (told || shown)) {
-            // An app that believes it has this size already does nothing, so it is asked for another one first.
-            CGSize other = { s.width, s.height - 2 };
-            AXValueRef ov = AXValueCreate(kAXValueTypeCGSize, &other), sv = AXValueCreate(kAXValueTypeCGSize, &s);
-            if (!told) AXUIElementSetAttributeValue(w, kAXSizeAttribute, ov);
-            AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
-            CFRelease(ov);
-            CFRelease(sv);
-            at = ax_frame(w);
-        }
-        if (at.size.width > 0 && (fabs(at.origin.x - p.x) > 1 || fabs(at.origin.y - p.y) > 1)) {
-            AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &p);
-            AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
-            CFRelease(pv);
-        }
+        if (ax_frame(w).size.width > 0) put_at(w, p, s);
         hold_place(window, p, s, looks - 1);
     });
 }
@@ -860,13 +866,9 @@ uint64_t nt_bring_back(uint64_t wid, float x, float y, float width, float height
     CGRect at = ax_frame(w);
     BOOL moved = fabs(at.origin.x - x) > 1 || fabs(at.origin.y - y) > 1 || fabs(at.size.width - width) > 1 || fabs(at.size.height - height) > 1;
     if (moved || ax_true(w, kAXMinimizedAttribute)) {
-        AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &p), sv = AXValueCreate(kAXValueTypeCGSize, &s);
-        AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
+        set_point(w, p);
         AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanFalse);
-        AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
-        AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
-        CFRelease(pv);
-        CFRelease(sv);
+        put_at(w, p, s);
     }
     AXUIElementPerformAction(w, kAXRaiseAction);
     bring_forward(pid);
@@ -897,12 +899,8 @@ static BOOL revive(NSString *path, NSString *link, CGRect r) {
     id again = link.length ? window_showing(path, link, &pid) : nil;
     if (!again) return NO;
     AXUIElementRef w = (__bridge AXUIElementRef)again;
-    AXValueRef pv = AXValueCreate(kAXValueTypeCGPoint, &r.origin), sv = AXValueCreate(kAXValueTypeCGSize, &r.size);
     AXUIElementSetAttributeValue(w, kAXMinimizedAttribute, kCFBooleanFalse);
-    AXUIElementSetAttributeValue(w, kAXPositionAttribute, pv);
-    AXUIElementSetAttributeValue(w, kAXSizeAttribute, sv);
-    CFRelease(pv);
-    CFRelease(sv);
+    put_at(w, r.origin, r.size);
     AXUIElementPerformAction(w, kAXRaiseAction);
     bring_forward(pid);
     hold_place(again, r.origin, r.size, 12);

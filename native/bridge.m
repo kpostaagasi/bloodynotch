@@ -846,7 +846,10 @@ static void hold_place(id window, CGPoint p, CGSize s, int looks) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         AXUIElementRef w = (__bridge AXUIElementRef)window;
         if (ax_frame(w).size.width > 0) put_at(w, p, s);
-        hold_place(window, p, s, looks - 1);
+        // A window that can't have this size any more would jump at every look.
+        CGSize got = ax_frame(w).size;
+        BOOL fits = fabs(got.width - s.width) <= 1 && fabs(got.height - s.height) <= 1;
+        hold_place(window, p, s, fits ? looks - 1 : MAX(looks - 6, 0));
     });
 }
 

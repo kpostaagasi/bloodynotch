@@ -436,6 +436,37 @@ test "whoever was sent off from here reports back even after a second" {
     }
 }
 
+test "the key passes by a question that can only be answered elsewhere" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        chat(mut s, "working", Ask { id: "elsewhere", kind: "elsewhere" })
+        event(mut s, "talk")
+        assert composing(s) && s.talk.writing
+        event(mut s, "hush")
+        chat(mut s, "working", seat())
+        event(mut s, "talk")
+        assert s.talk.to == CHAT
+    }
+}
+
+test "a window waits to come back until the message is written and the file has landed" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        assert may_return(s)
+        s.dragging = true
+        assert !may_return(s)
+        event(mut s, "gift:[\"/a/tickets.txt\"]")
+        assert talking(s) && s.talk.files.len() == 1 && !may_return(s)
+        event(mut s, "draft:Read this")
+        event(mut s, "say")
+        assert may_return(s)
+        // Files that come while a window climbs out wait on the page.
+        s.phase = .Spitting
+        event(mut s, "gift:[\"/a/map.pdf\"]")
+        assert s.phase is .Spitting && s.talk.files.len() == 1
+    }
+}
+
 test "a key that another app has is remembered until the parts run again" {
     provide { CalmMac, Overheard, std.sys.MemFs } {
         let s = with_hermes()

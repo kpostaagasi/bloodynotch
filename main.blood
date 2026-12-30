@@ -1275,9 +1275,12 @@ priv fn tick(mut s: State) needs { Mac, std.sys.Clock, std.sys.Fs } {
         if s.phase is .PickingApp && s.picking_ignore { s.picking_ignore = false; enter(mut s, .Settings) }
         else { enter(mut s, .Idle) }
     }
-    // A returning window takes the keyboard, so it waits for a pause in typing.
-    if s.phase is .Idle | .Open && !s.queue.is_empty() && Mac.idle_seconds() > QUIET { next_return(mut s) }
+    if !s.queue.is_empty() && may_return(s) && Mac.idle_seconds() > QUIET { next_return(mut s) }
 }
+
+/// A returning window takes the keyboard, so it waits for a pause in typing, and until a message is
+/// written or a file has landed.
+priv fn may_return(s: State) -> bool { s.phase is .Idle | .Open && !(talking(s) && s.talk.writing) && !s.dragging }
 
 // ---------------------------------------------------------------- loop
 

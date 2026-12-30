@@ -435,6 +435,8 @@ static BOOL answers(int port) {
     for (NTChat *o in self.chats.allValues) if (o.joined || o.joining) n++;
     if (c.joined || c.joining || n >= JOINED_MAX) return;
     c.joining = YES;
+    // Now, not once the reply is here: a question may arrive in between.
+    [c.asks removeAllObjects];
     [self call:@"session.resume" with:@{ @"session_id" : c.sid, @"profile" : c.profile, @"omit_messages" : @YES } then:^(NSDictionary *r, NSString *error) {
         c.joining = NO;
         if (error) return;
@@ -443,7 +445,6 @@ static BOOL answers(int port) {
         NSDictionary *info = dict(r[@"info"]);
         if (str(info[@"title"]).length) c.title = cut(info[@"title"], TOPIC_MAX);
         c.full = num(dict(info[@"usage"])[@"context_percent"]);
-        [c.asks removeAllObjects];
         for (id p in list(r[@"prompts"])) [self chat:c asks:dict(p)];
         for (id one in list(r[@"open_requests"])) if ([dict(one)[@"method"] isEqual:@"clarify"]) [self chat:c opens:one];
         pulse_soon();
@@ -656,7 +657,8 @@ static void answer(NTLink *l, NTChat *c, NSDictionary *m) {
     if (!said.length || (approval && ![choices containsObject:said])) return;
     NTReply then = ^(NSDictionary *r, NSString *error) {
         (void)r;
-        if (error) unsent(error);
+        if (!error) return;  // the next question comes by itself
+        unsent(error);
         c.joined = NO;       // the chat knows best what is still open
         [l join:c];
     };
@@ -670,7 +672,9 @@ static void answer(NTLink *l, NTChat *c, NSDictionary *m) {
 static void submit(NTLink *l, NSString *sid, NSString *profile, NSDictionary *m) {
     NSString *refs = [list(m[@"refs"]) componentsJoinedByString:@"\n"], *text = str(m[@"text"]), *ident = [NSString stringWithFormat:@"hm:%@/%@", l.name, sid];
     if (refs.length) text = [NSString stringWithFormat:@"%@\n\n%@", refs, text];
-    [l call:@"prompt.submit" with:@{ @"session_id" : sid, @"profile" : profile, @"submission_id" : NSUUID.UUID.UUIDString, @"text" : text, @"surface" : @"desktop" } then:^(NSDictionary *r, NSString *error) {
+    NSMutableDictionary *p = [@{ @"session_id" : sid, @"profile" : profile, @"submission_id" : NSUUID.UUID.UUIDString, @"text" : text, @"surface" : @"desktop" } mutableCopy];
+    if (list(m[@"pictures"]).count) p[@"attachments"] = m[@"pictures"];
+    [l call:@"prompt.submit" with:p then:^(NSDictionary *r, NSString *error) {
         (void)r;
         if (error) { unsent(error); return; }
         push_event([@"sent:" stringByAppendingString:json_text(@{ @"id" : ident, @"wid" : m[@"wid"] ?: @0 })]);
@@ -685,9 +689,10 @@ static void attach(NTLink *l, NSString *sid, NSString *profile, NSMutableArray<N
     [files removeObjectAtIndex:0];
     NTReply then = ^(NSDictionary *r, NSString *error) {
         if (error) { unsent([NSString stringWithFormat:@"Hermes did not take %@.", f[@"name"]]); return; }
-        // A picture goes along by itself. A file is only seen when the message names it.
+        // Both only lie ready now: a picture has to be listed with the message, a file named in it.
         NSMutableDictionary *with = [m mutableCopy];
-        if (!f[@"picture"] && str(r[@"ref_text"]).length) with[@"refs"] = [list(m[@"refs"]) arrayByAddingObject:r[@"ref_text"]];
+        if (f[@"picture"]) with[@"pictures"] = [list(m[@"pictures"]) arrayByAddingObject:@{ @"path" : str(r[@"path"]), @"mime" : str(r[@"mime"]).length ? r[@"mime"] : @"image/jpeg" }];
+        else if (str(r[@"ref_text"]).length) with[@"refs"] = [list(m[@"refs"]) arrayByAddingObject:r[@"ref_text"]];
         attach(l, sid, profile, files, with);
     };
     NSMutableDictionary *p = [@{ @"session_id" : sid, @"profile" : profile } mutableCopy];

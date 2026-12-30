@@ -166,6 +166,14 @@ pub fn first_question(s: State) -> Option<str> {
     .None
 }
 
+/// The first question that can be answered from here. The key passes the others by: it would only lead to
+/// a page that takes no words.
+priv fn first_here(s: State) -> Option<str> {
+    for l in s.lives { if l.agent && l.ask.here() && !watched(s, l) { return .Some(l.id.clone()) } }
+    for c in s.calls { if c.action == "ask" { return .Some("call:${c.call}") } }
+    .None
+}
+
 /// Whether the window of this agent is in front of you.
 priv fn watched(s: State, l: Life) -> bool { l.pid != 0 && l.pid == s.front && l.here }
 
@@ -213,7 +221,7 @@ priv fn call_up(mut s: State) needs { Mac, std.sys.Fs } {
     if s.phase is .Picking { hand_over(mut s); return }
     if !(s.phase is .Idle | .Open | .Settings | .Notice) || (talking(s) && s.talk.writing) { return }
     if talking(s) && listens(s) { s.talk.writing = true }
-    else if first_question(s) is .Some(id) {
+    else if first_here(s) is .Some(id) {
         if talking(s) && s.talk.to == id { compose(mut s) }
         else { turn_to(mut s, id); s.talk.writing = asked(s).free() }
     } else { compose(mut s) }
@@ -459,7 +467,8 @@ priv fn give(mut s: State, paths: Vec<str>) needs { Mac } {
     compose(mut s)
     for i in 0..paths.len() { if !s.talk.files.contains(paths[i]) && s.talk.files.len() < 8 { s.talk.files.push(paths[i].clone()) } }
     s.talk.keys = true
-    if !(s.phase is .Open) { enter(mut s, .Open) }
+    // A window on its way in or out gets there first; the files wait on the page.
+    if !(s.phase is .Open | .Shooting | .Swallowing | .Spitting) { enter(mut s, .Open) }
 }
 
 // ---------------------------------------------------------------- what Hermes does with the notch

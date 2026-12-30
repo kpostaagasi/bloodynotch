@@ -83,7 +83,7 @@ void vital_run(BOOL on) {
     if (!on) { dispatch_source_cancel(g_timer); g_timer = nil; g_patient = 0; return; }
     g_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), (uint64_t)(ASK_EVERY * NSEC_PER_SEC), 200 * NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(g_timer, ^{ @autoreleasepool { make_rounds(); } });
+    dispatch_source_set_event_handler(g_timer, ^{ @autoreleasepool { make_rounds(); look_for_pointer(); } });
     dispatch_resume(g_timer);
 }
 

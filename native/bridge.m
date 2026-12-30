@@ -212,6 +212,9 @@ static void check_pointer(void) {
     });
 }
 
+/// Should macOS not tell of a move at all, the rounds of vital.m still find the pointer on the notch.
+void look_for_pointer(void) { check_pointer(); }
+
 /// The last events of a quick flick can get lost on their way here, and a pointer at rest sends no
 /// more. So once it moves, this keeps looking until it finds the pointer twice in the same place.
 static void look_again(void) {

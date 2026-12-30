@@ -121,3 +121,4 @@ void vital_shock(pid_t pid, NSString *path);
 void hand_run(BOOL on);
 /// Where the window that was just dropped had been picked up, y down.
 BOOL hand_home(CGWindowID wid, CGRect *frame);
+void look_for_pointer(void);

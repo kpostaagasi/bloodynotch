@@ -727,6 +727,19 @@ static void write_to(NTLink *l, NSString *sid, NSDictionary *m) {
     NTChat *c = sid.length ? l.chats[sid] : nil;
     if (sid.length) {
         NSString *profile = c.profile ?: @"default";
+        if (!c.joined && !m[@"again"]) {
+            // Hermes takes words only from somebody who is in the chat, and nobody is after it was started again.
+            [l call:@"session.resume" with:@{ @"session_id" : sid, @"profile" : profile, @"omit_messages" : @YES } then:^(NSDictionary *r, NSString *error) {
+                if (error) { unsent(error); return; }
+                c.joined = YES;
+                c.subscription = str(r[@"subscription_id"]);
+                for (id p in list(r[@"prompts"])) [l chat:c asks:dict(p)];
+                NSMutableDictionary *once = [m mutableCopy];
+                once[@"again"] = @YES;
+                write_to(l, sid, once);
+            }];
+            return;
+        }
         if (!c.working || files.count) { attach(l, sid, profile, files, m); return; }
         // In the middle of its work it hears you after the next step.
         [l call:@"session.steer" with:@{ @"session_id" : sid, @"profile" : profile, @"text" : str(m[@"text"]) } then:^(NSDictionary *r, NSString *error) {

@@ -146,8 +146,12 @@ pub fn question_of(s: State, id: str) -> Ask {
     if life_of(s, id) is .Some(i) { s.lives[i].ask.clone() } else { Ask {} }
 }
 
+/// Whether the agent on the page has ended, terminal and all. A chat of Hermes can be taken up again.
+pub fn over(s: State) -> bool { s.talk.to.starts_with("hc:") && partner(s) is .None }
+
 /// Whether whoever is on the page takes words now.
 pub fn listens(s: State) -> bool {
+    if over(s) { return false }
     let q = asked(s)
     if q.open() { q.free() } else { speaks(s.talk.to) || (composing(s) && !homes(s).is_empty()) }
 }
@@ -225,7 +229,7 @@ priv fn compose(mut s: State) needs { Mac } {
 /// The key for talking went down: to whoever has a question, otherwise to a new agent.
 priv fn call_up(mut s: State) needs { Mac, std.sys.Fs } {
     if s.phase is .Picking { hand_over(mut s); return }
-    if !(s.phase is .Idle | .Open | .Settings | .Notice) || (talking(s) && s.talk.writing) { return }
+    if !(s.phase is .Idle | .Open | .Settings | .Notice) || (talking(s) && s.talk.writing && listens(s)) { return }
     if talking(s) && listens(s) { s.talk.writing = true }
     else if first_here(s) is .Some(id) {
         if talking(s) && s.talk.to == id { compose(mut s) }

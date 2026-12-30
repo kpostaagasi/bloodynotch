@@ -1260,7 +1260,8 @@ priv fn tick(mut s: State) needs { Mac, std.sys.Clock, std.sys.Fs } {
     forget_calls(mut s)
     if talking(s) {
         // A screen on another machine has to be asked for.
-        if s.talk.to.starts_with("hc:") && s.now.secs % 2 == 0 { order(Order { act: "read", to: s.talk.to.clone() }) }
+        if over(s) { s.talk.writing = false }
+        else if s.talk.to.starts_with("hc:") && s.now.secs % 2 == 0 { order(Order { act: "read", to: s.talk.to.clone() }) }
         if s.talk.keys && !s.talk.writing && !s.inside && s.now.secs >= s.closes { enter(mut s, .Idle) }
     }
     let rang = false

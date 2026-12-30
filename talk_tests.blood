@@ -460,6 +460,22 @@ test "the key passes by a question that can only be answered elsewhere" {
     }
 }
 
+test "the key leaves the page of an agent that has ended" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        look(mut s, Vital { id: "hc:t1", name: "claude", path: "/h.app", machine: "", says: "still", wrote: s.ms })
+        turn_to(mut s, "hc:t1")
+        s.phase = .Open
+        s.talk.writing = true
+        assert listens(s) && !over(s)
+        event(mut s, "pulse:[]")
+        assert over(s) && !listens(s)
+        chat(mut s, "working", seat())
+        event(mut s, "talk")
+        assert s.talk.to == CHAT
+    }
+}
+
 test "a window waits to come back until the message is written and the file has landed" {
     provide { CalmMac, Overheard, std.sys.MemFs } {
         let s = with_hermes()

@@ -283,7 +283,7 @@ You need Blood 0.0.25 and the Xcode Command Line Tools.
 ```sh
 git clone https://github.com/kpostaagasi/bloodynotch && cd bloodynotch
 blood pkg fetch
-blood test             # 161 tests; your windows are not touched
+blood test             # 162 tests; your windows are not touched
 ./tools/install.sh     # builds, signs and copies to ~/Applications
 ```
 

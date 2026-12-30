@@ -236,6 +236,7 @@ priv fn talk_event(mut s: State, e: str) -> bool needs { Mac, std.sys.Fs } {
     if e == "talk" { call_up(mut s) }
     else if e == "talk:hold" { hark(mut s, true) }
     else if e == "talk:up" { hark(mut s, false) }
+    else if e == "notalk" { s.talk_taken = true }
     else if e.starts_with("draft:") {
         // Whoever types has stopped speaking.
         hark(mut s, false)

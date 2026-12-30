@@ -436,6 +436,17 @@ test "whoever was sent off from here reports back even after a second" {
     }
 }
 
+test "a key that another app has is remembered until the parts run again" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        event(mut s, "notalk")
+        assert s.talk_taken
+        s.settings.talk = !s.settings.talk
+        apply(mut s)
+        assert !s.talk_taken
+    }
+}
+
 test "the settings decide what Hermes is told it may do" {
     assert allowed(Settings {}).contains("say") && !allowed(Settings {}).contains("hold")
     assert allowed(Settings { notes: false, hands: false }).is_empty()

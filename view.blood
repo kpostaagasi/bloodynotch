@@ -493,7 +493,7 @@ priv fn draw_settings(s: State, w: f32, mut v: ui.View<Msg>) {
             } else if s.stab == KEYS {
                 shortcut("one", "Swallow the window in front", hotkey_name(p.hotkey), col, mut v)
                 shortcut("all", "Swallow every window", "⇧${hotkey_name(p.hotkey)}", col, mut v)
-                if p.talk && p.agents { shortcut("talk", "Write to an agent, hold it to speak", TALK_KEY, col, mut v) }
+                if p.talk && p.agents { shortcut("talk", if s.talk_taken { "Write to an agent: another app has this key" } else { "Write to an agent, hold it to speak" }, TALK_KEY, col, mut v) }
                 shortcut("esc", "Give the window straight back", "esc", col, mut v)
                 v.row("next", ui.Box { w: .Fixed { pt: col }, pad: ui.Insets { left: 8.0, top: 10.0 } }) { mut v =>
                     pill("n", "", "Use another shortcut", .Quiet, Msg.CycleHotkey, mut v)

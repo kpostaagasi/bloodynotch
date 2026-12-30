@@ -303,6 +303,8 @@ pub struct State {
     pub serving: str = ""
     pub ear: Ear = .Off
     pub tongues: Vec<str> = []
+    /// Another app has the key that opens a line to an agent.
+    pub talk_taken: bool = false
     /// The pointer is on the open panel.
     pub inside: bool = false
     /// Files are held over the half that belongs to an agent.

@@ -668,7 +668,8 @@ static void answer(NTLink *l, NTChat *c, NSDictionary *m) {
 }
 
 static void submit(NTLink *l, NSString *sid, NSString *profile, NSDictionary *m) {
-    NSString *text = str(m[@"text"]), *ident = [NSString stringWithFormat:@"hm:%@/%@", l.name, sid];
+    NSString *refs = [list(m[@"refs"]) componentsJoinedByString:@"\n"], *text = str(m[@"text"]), *ident = [NSString stringWithFormat:@"hm:%@/%@", l.name, sid];
+    if (refs.length) text = [NSString stringWithFormat:@"%@\n\n%@", refs, text];
     [l call:@"prompt.submit" with:@{ @"session_id" : sid, @"profile" : profile, @"submission_id" : NSUUID.UUID.UUIDString, @"text" : text, @"surface" : @"desktop" } then:^(NSDictionary *r, NSString *error) {
         (void)r;
         if (error) { unsent(error); return; }
@@ -683,9 +684,11 @@ static void attach(NTLink *l, NSString *sid, NSString *profile, NSMutableArray<N
     if (!f) { submit(l, sid, profile, m); return; }
     [files removeObjectAtIndex:0];
     NTReply then = ^(NSDictionary *r, NSString *error) {
-        (void)r;
-        if (error) unsent([NSString stringWithFormat:@"Hermes did not take %@.", f[@"name"]]);
-        else attach(l, sid, profile, files, m);
+        if (error) { unsent([NSString stringWithFormat:@"Hermes did not take %@.", f[@"name"]]); return; }
+        // A picture goes along by itself. A file is only seen when the message names it.
+        NSMutableDictionary *with = [m mutableCopy];
+        if (!f[@"picture"] && str(r[@"ref_text"]).length) with[@"refs"] = [list(m[@"refs"]) arrayByAddingObject:r[@"ref_text"]];
+        attach(l, sid, profile, files, with);
     };
     NSMutableDictionary *p = [@{ @"session_id" : sid, @"profile" : profile } mutableCopy];
     if (f[@"picture"]) {

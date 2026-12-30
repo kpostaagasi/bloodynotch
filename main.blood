@@ -197,6 +197,8 @@ priv fn apply(mut s: State) needs { Mac } {
     }
     if bits == s.parts { return }
     s.parts = bits
+    // The bridge says so again if the key is still taken.
+    s.talk_taken = false
     let _ = Mac.send("run", "${bits}")
 }
 

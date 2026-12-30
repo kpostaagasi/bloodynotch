@@ -1421,6 +1421,7 @@ static void run_parts(uint64_t bits) {
     lid_run((bits & 512) != 0);
     vital_run((bits & 1024) != 0);
     hand_run((bits & 2048) != 0);
+    talk_key((bits & 4096) != 0);
 }
 
 /// "x,y,w,h" from the top centre of the screen, y down.
@@ -1480,7 +1481,6 @@ uint64_t nt_send(const uint8_t *cmd, size_t cmd_len, const uint8_t *arg, size_t 
         else if ([c isEqual:@"hermes"]) { NSDictionary *m = dict_from(a); if (!staged()) hermes_run([m[@"on"] isEqual:@YES], m[@"far"], m[@"allow"]); }
         else if ([c isEqual:@"field"]) { NSRange bar = [a rangeOfString:@"|"]; field_show(bar.location == NSNotFound ? NSZeroRect : box_from([a substringToIndex:bar.location]), bar.location == NSNotFound ? @"" : [a substringFromIndex:bar.location + 1]); }
         else if ([c isEqual:@"draft"]) field_set(a);
-        else if ([c isEqual:@"talkkey"]) talk_key(number != 0);
         else if ([c isEqual:@"copy"]) { [NSPasteboard.generalPasteboard clearContents]; [NSPasteboard.generalPasteboard setString:a forType:NSPasteboardTypeString]; }
         else if ([c isEqual:@"ear"]) { if ([a isEqual:@"?"]) a = ear_languages().firstObject ?: @"en-US"; if (a.length) ear_open(a); else ear_close(); }
         else if ([c isEqual:@"tongues"]) push_event([@"tongues:" stringByAppendingString:json_text(ear_languages())]);

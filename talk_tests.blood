@@ -460,6 +460,26 @@ test "the key passes by a question that can only be answered elsewhere" {
     }
 }
 
+test "the same question on a screen counts again once the first is gone" {
+    provide { CalmMac, Overheard, std.sys.MemFs } {
+        let s = with_hermes()
+        let v = Vital { id: "hc:t1", name: "claude", path: "/h.app", machine: "", says: "working", blocked: true, wrote: s.ms,
+            screen: "⎯⎯⎯\nmkdir demo\nDo you want to proceed?\n❯ 1. Yes\n2. No" }
+        look(mut s, v)
+        event(mut s, "talk")
+        event(mut s, "digit:2")
+        assert !s.lives[0].ask.open()
+        // A report that was on its way still has it.
+        look(mut s, v)
+        assert !s.lives[0].ask.open()
+        look(mut s, Vital { id: "hc:t1", name: "claude", path: "/h.app", machine: "", says: "still", wrote: s.ms })
+        look(mut s, v)
+        assert s.lives[0].ask.open()
+        event(mut s, "talk")
+        assert s.talk.to == "hc:t1"
+    }
+}
+
 test "the key leaves the page of an agent that has ended" {
     provide { CalmMac, Overheard, std.sys.MemFs } {
         let s = with_hermes()

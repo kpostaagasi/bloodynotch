@@ -168,6 +168,9 @@ priv fn Life.learn(mut l: Life, v: Vital, ms: i64) -> bool {
     l.quiet = v.quiet
     let before = l.ask.id.clone()
     l.ask = if v.blocked && !v.screen.is_empty() { question_on(v.screen) } else { v.ask.clone() }
+    // On a screen the same question may well come a second time: no, and then asked again. Once the first
+    // is gone, the next is a new one.
+    if l.id.starts_with("hc:") && !v.blocked { l.answered = "" }
     if l.ask.open() && l.ask.id == l.answered && ms - l.answered_at < ANSWER_MS { l.ask = Ask {} }
     l.ask.open() && l.ask.id != before
 }

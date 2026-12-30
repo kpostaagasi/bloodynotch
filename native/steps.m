@@ -238,12 +238,16 @@ static NSDictionary *read_opencode(NSString *cwd) {
     sqlite3 *db = NULL;
     if (!open_v2 || !prepare || !bind || !step || !text || !finalize || !close_db || open_v2(path.fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) { if (db && close_db) close_db(db); return s; }
     sqlite3_stmt *q = NULL;
-    static const char SQL[] = "SELECT m.data, s.title FROM session_message m JOIN session_v2 s ON s.id = m.session_id WHERE s.id = (SELECT id FROM session_v2 WHERE directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1) AND m.type = 'assistant' ORDER BY m.seq DESC LIMIT 1";
-    if (prepare(db, SQL, -1, &q, NULL) == SQLITE_OK && bind(q, 1, cwd.UTF8String, -1, SQLITE_TRANSIENT) == SQLITE_OK && step(q) == SQLITE_ROW) {
-        const char *data = (const char *)text(q, 0), *title = (const char *)text(q, 1);
+    // Newer versions keep what a message is made of in rows of its own, older ones inside the message.
+#define LAST_MESSAGE "FROM session_message m JOIN session_v2 s ON s.id = m.session_id WHERE s.id = (SELECT id FROM session_v2 WHERE directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1) AND m.type = 'assistant' ORDER BY m.seq DESC LIMIT 1"
+    static const char PARTS[] = "SELECT m.data, s.title, (SELECT json_group_array(json(p.data)) FROM (SELECT data FROM session_part WHERE message_id = m.id ORDER BY ordinal) p) " LAST_MESSAGE;
+    static const char WHOLE[] = "SELECT m.data, s.title, NULL " LAST_MESSAGE;
+    if ((prepare(db, PARTS, -1, &q, NULL) == SQLITE_OK || prepare(db, WHOLE, -1, &q, NULL) == SQLITE_OK) && bind(q, 1, cwd.UTF8String, -1, SQLITE_TRANSIENT) == SQLITE_OK && step(q) == SQLITE_ROW) {
+        const char *data = (const char *)text(q, 0), *title = (const char *)text(q, 1), *rows = (const char *)text(q, 2);
         NSDictionary *o = data ? dict([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:data length:strlen(data)] options:0 error:nil]) : @{};
         if (title) s[@"title"] = cut(@(title) ?: @"", ON_MAX);
-        for (id one in list(o[@"content"])) {
+        NSArray *parts = rows ? list([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:rows length:strlen(rows)] options:0 error:nil]) : @[];
+        for (id one in parts.count ? parts : list(o[@"content"])) {
             NSDictionary *b = dict(one), *state = dict(b[@"state"]);
             if ([b[@"type"] isEqual:@"text"] && str(b[@"text"]).length) { s[@"said"] = cut(b[@"text"], SAID_MAX); s[@"tool"] = s[@"on"] = @""; }
             else if ([b[@"type"] isEqual:@"tool"]) {

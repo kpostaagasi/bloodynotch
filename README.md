@@ -100,7 +100,7 @@ How much works depends on where the agent runs:
 | Agent | Pulse | Steps and last words | Answer and write from the notch |
 |---|:---:|:---:|:---:|
 | [Hermes Agent](https://hermes-agent.nousresearch.com), on this Mac or your other machines | ✓ | ✓ | ✓ |
-| Claude Code, OpenCode and others in Herdr Core | ✓ | the screen, while it waits for you | ✓ |
+| Claude Code, OpenCode and others in Herdr Core | ✓ | ✓ | ✓ |
 | Claude Code, Codex, OpenCode, omp, Pi, Antigravity in a terminal | ✓ | ✓ | |
 | [Every other agent it knows](#faq) | ✓ | | |
 
